@@ -1,0 +1,202 @@
+// Sàn bạt nhún: 153 tấm bạt gộp trong một lần vẽ, chỉ cập nhật đỉnh của những ô đang lõm.
+import * as THREE from 'three'
+import { ARENA, COLS, ROWS } from './data.ts'
+
+const INK = '#2b2a33'
+const FRAME = '#25a39c'
+const EDGE = 0.1
+// transparent để mọi lớp nằm chung một danh sách, vẽ đúng theo renderOrder
+const LAYER = { depthTest: false, depthWrite: false, transparent: true } as const
+const DEPTH = 0.7
+const CELL = 512
+const KINDS = ['.', 'i', 'r', 'target'] as const
+/** Các mốc chia lưới của một ô; bạt nằm trong khoảng 0,135–0,865. */
+const CUTS = [0, 0.135, 0.26, 0.38, 0.5, 0.62, 0.74, 0.865, 1]
+const N = CUTS.length
+
+const bulge = (u: number, v: number) => {
+  const a = (u - 0.135) / 0.73
+  const b = (v - 0.135) / 0.73
+  return a <= 0 || a >= 1 || b <= 0 || b >= 1 ? 0 : (1 - (2 * a - 1) ** 2) * (1 - (2 * b - 1) ** 2)
+}
+
+function canvas(w: number, h: number): CanvasRenderingContext2D {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  return c.getContext('2d')!
+}
+
+function toTexture(g: CanvasRenderingContext2D, anisotropy: number): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(g.canvas)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = anisotropy
+  return t
+}
+
+/** Bốn kiểu ô nằm cạnh nhau: thường, băng, cao su, và ô sắp đáp. */
+function drawTiles(): CanvasRenderingContext2D {
+  const g = canvas(CELL * KINDS.length, CELL)
+  const mats = { '.': ['#fff8ea', '#d9cdb2'], i: ['#a9daf5', '#4f9fd2'], r: ['#ee9468', '#b9582f'], target: ['#f5b82e', '#b97c06'] }
+  KINDS.forEach((kind, n) => {
+    const [mat, weave] = mats[kind] as [string, string]
+    g.setTransform(CELL, 0, 0, CELL, n * CELL, 0)
+    g.fillStyle = FRAME
+    g.fillRect(0, 0, 1, 1)
+    g.strokeStyle = INK
+    g.lineWidth = 0.026
+    g.fillStyle = '#154d4b'
+    g.beginPath(); g.roundRect(0.045, 0.045, 0.91, 0.91, 0.13); g.fill(); g.stroke()
+    // lò xo căng quanh mép
+    g.strokeStyle = '#d9d6e0'
+    g.lineWidth = 0.05
+    g.setLineDash([0.022, 0.012])
+    g.beginPath()
+    for (const t of [0.28, 0.43, 0.57, 0.72]) {
+      g.moveTo(t, 0.06); g.lineTo(t, 0.15); g.moveTo(t, 0.94); g.lineTo(t, 0.85)
+      g.moveTo(0.06, t); g.lineTo(0.15, t); g.moveTo(0.94, t); g.lineTo(0.85, t)
+    }
+    g.stroke()
+    g.setLineDash([])
+    g.strokeStyle = INK
+    g.lineWidth = 0.026
+    g.fillStyle = mat
+    g.beginPath(); g.roundRect(0.135, 0.135, 0.73, 0.73, 0.09); g.fill(); g.stroke()
+    g.strokeStyle = weave
+    g.globalAlpha = 0.45
+    g.lineWidth = 0.012
+    g.beginPath()
+    for (const t of [0.281, 0.427, 0.573, 0.719]) { g.moveTo(t, 0.15); g.lineTo(t, 0.85); g.moveTo(0.15, t); g.lineTo(0.85, t) }
+    g.stroke()
+    g.globalAlpha = 1
+    if (kind === 'i') {
+      g.strokeStyle = '#ffffff'
+      g.lineWidth = 0.06
+      g.lineCap = 'round'
+      g.beginPath(); g.moveTo(0.22, 0.58); g.lineTo(0.5, 0.25); g.moveTo(0.45, 0.76); g.lineTo(0.76, 0.4); g.stroke()
+      g.lineCap = 'butt'
+    }
+    if (kind === 'r') {
+      g.fillStyle = INK
+      for (const x of [0.28, 0.5, 0.72]) for (const y of [0.28, 0.5, 0.72]) { g.beginPath(); g.arc(x, y, 0.048, 0, 7); g.fill() }
+    }
+  })
+  return g
+}
+
+/** Cạnh trước: hai thanh khung và hàng lò xo ở giữa, lặp theo từng ô. */
+function drawFront(): CanvasRenderingContext2D {
+  const g = canvas(256, 180)
+  g.fillStyle = '#1a4a4b'; g.fillRect(0, 0, 256, 180)
+  g.lineJoin = 'round'
+  for (const [color, width] of [[INK, 20], ['#d9d6e0', 9]] as const) {
+    g.strokeStyle = color
+    g.lineWidth = width
+    for (const x of [69, 187]) {
+      g.beginPath()
+      for (let k = 0; k <= 5; k++) g.lineTo(x + (k % 2 ? 28 : -28), 46 + k * 18)
+      g.stroke()
+    }
+  }
+  g.fillStyle = '#127a75'; g.fillRect(0, 0, 256, 41); g.fillRect(0, 139, 256, 41)
+  g.fillStyle = INK; g.fillRect(0, 37, 256, 8); g.fillRect(0, 135, 256, 8); g.fillRect(0, 172, 256, 8)
+  return g
+}
+
+type Dent = { depth: number; t: number }
+
+export class Floor {
+  readonly group = new THREE.Group()
+  private readonly geometry = new THREE.BufferGeometry()
+  private readonly dents = new Map<number, Dent>()
+  private target = -1
+
+  constructor(anisotropy: number) {
+    const flat = (w: number, d: number, color: string, order: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color, ...LAYER }))
+      m.rotation.x = -Math.PI / 2
+      m.position.set(COLS / 2, 0, ROWS / 2)
+      m.renderOrder = order
+      this.group.add(m)
+      return m
+    }
+    flat(COLS + 2 * EDGE + 0.1, ROWS + 2 * EDGE + 0.1, INK, 2)
+    flat(COLS + 2 * EDGE, ROWS + 2 * EDGE, FRAME, 3)
+
+    const map = toTexture(drawFront(), anisotropy)
+    map.wrapS = THREE.RepeatWrapping
+    map.repeat.x = COLS
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(COLS + 2 * EDGE + 0.1, DEPTH), new THREE.MeshBasicMaterial({ map, ...LAYER }))
+    front.position.set(COLS / 2, -DEPTH / 2, ROWS + EDGE + 0.05)
+    front.renderOrder = 1
+    this.group.add(front)
+
+    const count = COLS * ROWS * N * N
+    const position = new Float32Array(count * 3)
+    const uv = new Float32Array(count * 2)
+    const index: number[] = []
+    for (let t = 0; t < COLS * ROWS; t++) for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
+      const k = (t * N + b) * N + a
+      position[k * 3] = (t % COLS) + CUTS[a]!
+      position[k * 3 + 2] = Math.floor(t / COLS) + CUTS[b]!
+      if (a < N - 1 && b < N - 1) index.push(k, k + N, k + 1, k + 1, k + N, k + N + 1)
+    }
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage))
+    this.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage))
+    this.geometry.setIndex(index)
+    for (let t = 0; t < COLS * ROWS; t++) this.paint(t, this.kind(t))
+    const mats = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({ map: toTexture(drawTiles(), anisotropy), vertexColors: true, ...LAYER }))
+    mats.frustumCulled = false
+    mats.renderOrder = 4
+    this.group.add(mats)
+  }
+
+  private kind(tile: number): number {
+    return KINDS.indexOf(ARENA[Math.floor(tile / COLS)]![tile % COLS] as '.')
+  }
+
+  private paint(tile: number, kind: number): void {
+    const uv = this.geometry.getAttribute('uv') as THREE.BufferAttribute
+    for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) uv.setXY((tile * N + b) * N + a, (kind + CUTS[a]!) / KINDS.length, 1 - CUTS[b]!)
+    uv.needsUpdate = true
+  }
+
+  /** Tô vàng ô sắp đáp; null là không tô ô nào. */
+  setTarget(x: number | null, z = 0): void {
+    const tile = x === null || x < 0 || z < 0 || x >= COLS || z >= ROWS ? -1 : Math.floor(z) * COLS + Math.floor(x)
+    if (tile === this.target) return
+    if (this.target >= 0) this.paint(this.target, this.kind(this.target))
+    if (tile >= 0) this.paint(tile, 3)
+    this.target = tile
+  }
+
+  dent(x: number, z: number, depth: number): void {
+    if (x < 0 || z < 0 || x >= COLS || z >= ROWS) return
+    const tile = Math.floor(z) * COLS + Math.floor(x)
+    const now = this.dents.get(tile)
+    // Hai người đáp cùng ô: lấy độ lõm lớn hơn
+    this.dents.set(tile, { depth: Math.max(depth, now && now.t < 0.06 ? now.depth : 0), t: 0 })
+  }
+
+  update(dt: number): void {
+    if (this.dents.size === 0) return
+    const position = this.geometry.getAttribute('position') as THREE.BufferAttribute
+    const color = this.geometry.getAttribute('color') as THREE.BufferAttribute
+    for (const [tile, d] of this.dents) {
+      d.t += dt
+      // Lõm nhanh, bật vồng lên quá mức một chút, phẳng lại sau 0,25 giây
+      const y = d.t >= 0.25 ? 0 : -d.depth * (d.t < 0.03 ? d.t / 0.03 : Math.cos(((d.t - 0.03) / 0.22) * 1.5 * Math.PI) * (1 - (d.t - 0.03) / 0.22))
+      for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
+        const k = (tile * N + b) * N + a
+        const v = bulge(CUTS[a]!, CUTS[b]!) * y
+        const shade = 1 + Math.min(0, v) * 2.6
+        position.setY(k, v)
+        color.setXYZ(k, shade, shade, shade)
+      }
+      if (d.t >= 0.25) this.dents.delete(tile)
+    }
+    position.needsUpdate = true
+    color.needsUpdate = true
+  }
+}

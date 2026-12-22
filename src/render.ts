@@ -1,0 +1,372 @@
+// Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
+import * as THREE from 'three'
+import { CHARACTERS, COLS, ROWS, tileAt, type Slot } from './data.ts'
+import { Floor } from './floor.ts'
+import { isChanneling, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
+
+const PITCH = (50 * Math.PI) / 180
+const DISTANCE = 24
+/** Khung hình SVG của nhân vật: chân ở gốc, 88 đơn vị là một ô. */
+const ART = { x: -180, y: -240, w: 430, h: 300, tile: 88 }
+const DUST_ART = { x: -180, y: -90, w: 360, h: 130, tile: 110 }
+export const ZOOM = { min: 0.4, max: 2.5 }
+
+const urls = import.meta.glob<string>('./assets/*.svg', { eager: true, query: '?url', import: 'default' })
+export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
+
+type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
+type Actor = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; squash: number; flip: number; trail: number; trailColor: string }
+
+const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
+const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
+
+export class View {
+  zoom = 1
+  focusOn = true
+  reduced = false
+  /** Đẩy sân sang phải, dùng ở màn hình chính. Tỉ lệ theo chiều ngang. */
+  shift = 0
+
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly scene = new THREE.Scene()
+  private readonly camera = new THREE.PerspectiveCamera(28, 1, 1, 80)
+  private readonly textures = new Map<string, THREE.Texture>()
+  private readonly floor: Floor
+  private readonly actors: [Actor, Actor]
+  private readonly ring: THREE.Mesh
+  private readonly fx: Fx[] = []
+  private readonly live = new THREE.Group()
+  private readonly plane: THREE.BufferGeometry
+  private readonly dustPlane: THREE.BufferGeometry
+  private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
+  private readonly look = { x: COLS / 2, z: ROWS / 2, zoom: 1 }
+  private focus: { who: 0 | 1; left: number } | null = null
+  private shake = 0
+
+  private constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    this.renderer.setClearColor(0, 0)
+    this.floor = new Floor(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
+    const art = (a: typeof ART) => new THREE.PlaneGeometry(a.w / a.tile, a.h / a.tile).translate((a.x + a.w / 2) / a.tile, -(a.y + a.h / 2) / a.tile, 0)
+    this.plane = art(ART)
+    this.dustPlane = art(DUST_ART)
+
+    const under = this.flat(this.disc, '#9fd0d5', 0, 1)
+    under.scale.set(COLS * 0.47, 1, 1.1)
+    under.position.set(COLS / 2, -1.6, ROWS + 0.6)
+    this.scene.add(under, this.floor.group, this.live)
+
+    this.actors = [this.actor(), this.actor()]
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2b2a33', ...overlay }))
+    const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay }))
+    this.ring.renderOrder = 6
+    inner.renderOrder = 7
+    this.ring.add(inner)
+    this.scene.add(this.ring)
+  }
+
+  /** Tải và vẽ sẵn mọi hình trước khi vào game, để lần đầu ra chiêu không bị khựng. */
+  static async create(canvas: HTMLCanvasElement): Promise<View> {
+    const view = new View(canvas)
+    await Promise.all(Object.entries(urls).filter(([p]) => !/face|crowd|cloud/.test(p)).map(async ([path, url]) => {
+      const image = new Image()
+      image.src = url
+      await image.decode()
+      const texture = new THREE.CanvasTexture(rasterize(image, path.includes('dust') ? 512 : 1024))
+      texture.colorSpace = THREE.SRGBColorSpace
+      texture.anisotropy = 4
+      view.renderer.initTexture(texture)
+      view.textures.set(path.slice(9, -4), texture)
+    }))
+    return view
+  }
+
+  private flat(geometry: THREE.BufferGeometry, color: string, order: number, opacity: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
+    const m = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, opacity, ...overlay }))
+    m.renderOrder = order
+    return m
+  }
+
+  private actor(): Actor {
+    const mesh = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ ...overlay, side: THREE.DoubleSide }))
+    const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
+    this.scene.add(mesh, shadow)
+    return { mesh, shadow, pose: null, poseLeft: 0, squash: 0, flip: 1, trail: 0, trailColor: '#f5b82e' }
+  }
+
+  reset(): void {
+    this.focus = null
+    this.shake = 0
+    for (const f of this.fx.splice(0)) this.drop(f)
+    for (const a of this.actors) { a.poseLeft = 0; a.squash = 0 }
+  }
+
+  resize(width: number, height: number): void {
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+    this.renderer.setSize(width, height, false)
+    this.camera.aspect = width / height
+  }
+
+  /** Lia tới người chắc chắn sắp rơi. */
+  focusFall(who: 0 | 1): void {
+    if (this.focusOn && !this.reduced) this.focus = { who, left: 2.5 }
+  }
+  get focusing(): boolean { return this.focus !== null }
+
+  handle(e: SimEvent, s: State): void {
+    if (e.type === 'fall') { if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2); return }
+    const f = s.f[e.who]
+    const a = this.actors[e.who]
+    const c = CHARACTERS[f.char]
+    if (e.type === 'land') {
+      a.squash = 1
+      this.floor.dent(e.x, e.z, this.reduced ? 0.05 : c.dent)
+      if (c.dust === 3 && !this.reduced) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) this.floor.dent(e.x + x, e.z + z, 0.05)
+      this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z) === 'i')
+    } else if (e.type === 'strike') {
+      const skill = skillOf(f, e.slot)
+      a.pose = e.slot
+      a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0)
+      if (skill.kind === 'line') this.gust(e, skill.range, c.id === 'bong')
+      if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
+      if (skill.kind === 'landing' || skill.kind === 'leap' || skill.kind === 'wave') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
+    } else if (e.type === 'hit') {
+      this.burst(f)
+      a.trailColor = e.slot === 3 ? '#cf3527' : '#f5b82e'
+      if (e.slot === 3) this.shake = 1
+    }
+  }
+
+  render(s: State, prev: State, alpha: number, dt: number, player: 0 | 1 | null): void {
+    for (const m of [...this.live.children] as THREE.Mesh[]) this.free(m)
+    this.live.clear()
+    const at = ([0, 1] as const).map(i => {
+      const p = prev.f[i]
+      const f = s.f[i]
+      return { x: p.x + (f.x - p.x) * alpha, y: p.y + (f.y - p.y) * alpha, z: p.z + (f.z - p.z) * alpha }
+    })
+    ;([0, 1] as const).forEach(i => this.drawActor(s.f[i], this.actors[i], at[i]!, i, dt))
+    this.telegraphs(s, at)
+    this.waves(s)
+
+    const me = player === null ? null : s.f[player]
+    this.ring.visible = me !== null && !me.falling
+    if (me && player !== null) {
+      this.ring.position.set(at[player]!.x, 0, at[player]!.z)
+      const g = CHARACTERS[me.char].g
+      const left = (me.vy + Math.sqrt(me.vy * me.vy + 2 * g * Math.max(0, me.y))) / g
+      const moved = (n: 'x' | 'z') => (s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) : 0)
+      if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
+      else this.floor.setTarget(me.x + moved('x') * left, me.z + moved('z') * left)
+    } else this.floor.setTarget(null)
+
+    this.floor.update(dt)
+    for (let n = this.fx.length - 1; n >= 0; n--) {
+      const f = this.fx[n]!
+      f.t += dt
+      if (f.t >= f.life) { this.drop(f); this.fx.splice(n, 1) } else f.tick(f.t / f.life, f.mesh)
+    }
+    this.moveCamera(at, player, dt)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  /** Vị trí trên màn hình (điểm ảnh CSS), để đặt chữ và nhãn. */
+  project(x: number, y: number, z: number): { x: number; y: number } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera)
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
+    return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }
+  }
+
+  get info() { return this.renderer.info }
+
+  private drawActor(f: Fighter, a: Actor, p: { x: number; y: number; z: number }, i: number, dt: number): void {
+    a.poseLeft = Math.max(0, a.poseLeft - dt)
+    a.squash = Math.max(0, a.squash - dt * 8)
+    const act = f.act
+    const active = act?.phase === 'active' && skillOf(f, act.slot).kind !== 'landing'
+    const pose = active ? act.slot : a.poseLeft > 0 ? a.pose : f.launched ? 'hurt' : 'idle'
+    a.mesh.material.map = this.textures.get(`${f.char}-${pose}`)!
+    const dx = act ? act.dx : f.fx
+    if (!f.launched && Math.abs(dx) > 0.15) a.flip = Math.sign(dx)
+    const wind = act?.phase === 'windup' ? 0.1 : 0 // rùn người trước khi ra đòn
+    const q = 0.16 * a.squash + wind
+    a.mesh.scale.set(a.flip * (1 + q), 1 - q, 1)
+    a.mesh.position.set(p.x, p.y, p.z)
+    a.mesh.quaternion.copy(this.camera.quaternion)
+    if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * a.flip)
+    // Rơi phía sau hoặc hai bên thì bị sàn che
+    a.mesh.renderOrder = f.falling && p.z < ROWS ? 0.5 : 20 + p.z * 2 + i * 0.1
+    a.mesh.visible = p.y > -14
+    a.shadow.visible = !f.falling
+    const r = 0.38 * (1 - 0.12 * Math.min(2, p.y))
+    a.shadow.position.set(p.x, 0, p.z)
+    a.shadow.scale.set(r, 1, r)
+
+    if (f.launched) {
+      a.trail -= dt
+      if (a.trail <= 0) {
+        a.trail = 0.025
+        const dot = this.flat(new THREE.CircleGeometry(0.11, 14), a.trailColor, 15, 1)
+        dot.position.set(p.x, p.y + 0.5, p.z)
+        this.add(dot, 0.45, (k, m) => { m.quaternion.copy(this.camera.quaternion); m.scale.setScalar(1 - k) })
+      }
+    }
+  }
+
+  /** Báo trước Ult và vùng đang hút. */
+  private telegraphs(s: State, at: { x: number; y: number; z: number }[]): void {
+    ;([0, 1] as const).forEach(i => {
+      const f = s.f[i]
+      if (!f.act || f.act.slot !== 3) return
+      const skill = skillOf(f, 3)
+      const p = at[i]!
+      const pulse = 0.22 + 0.12 * Math.sin(s.t * 18)
+      if (skill.kind === 'wave') {
+        const strip = this.flat(new THREE.PlaneGeometry(skill.range, skill.half! * 2).rotateX(-Math.PI / 2).translate(skill.range / 2, 0, 0), '#cf3527', 5, pulse)
+        strip.position.set(p.x, 0, p.z)
+        strip.rotation.y = Math.atan2(-f.act.dz, f.act.dx)
+        this.live.add(strip)
+        return
+      }
+      const [x, z] = skill.kind === 'leap' ? [f.act.tx, f.act.tz] : [p.x, p.z]
+      const area = this.flat(this.disc, skill.kind === 'leap' ? '#cf3527' : '#ffffff', 5, pulse)
+      area.position.set(x, 0, z)
+      area.scale.set(skill.range, 1, skill.range)
+      this.live.add(area)
+      const pull = isChanneling(f) ? 1 - ((s.t * 1.4) % 1) : 1
+      for (const [k, w] of [[pull, 0.12], [(pull + 0.5) % 1, 0.12]] as const) {
+        const ring = this.flat(new THREE.RingGeometry(skill.range * k, skill.range * k + w, 48).rotateX(-Math.PI / 2), skill.kind === 'leap' ? '#cf3527' : '#ffffff', 5, 0.9)
+        ring.position.set(x, 0, z)
+        if (skill.kind === 'channel' || k === 1) this.live.add(ring)
+      }
+    })
+  }
+
+  private waves(s: State): void {
+    for (const w of s.waves) for (const back of [0, 0.55, 1.1]) {
+      const d = w.dist - back
+      const x = w.x + w.dx * d
+      const z = w.z + w.dz * d
+      if (d < 0 || tileAt(x, z) === undefined) continue
+      const k = 1 - back * 0.3
+      for (const [color, grow, order] of [['#2b2a33', 0.07, 9], ['#cf3527', 0, 10]] as const) {
+        const arc = this.flat(new THREE.RingGeometry(1.9 - grow, 2.12 + grow, 24, 1, -0.8 * k - grow / 2, 1.6 * k + grow).translate(-2, 0, 0).rotateX(-Math.PI / 2), color, order, 1)
+        arc.position.set(x, 0, z)
+        arc.rotation.y = Math.atan2(-w.dz, w.dx)
+        this.live.add(arc)
+      }
+    }
+  }
+
+  private add(mesh: THREE.Mesh, life: number, tick: Fx['tick']): void {
+    this.scene.add(mesh)
+    tick(0, mesh)
+    this.fx.push({ mesh, t: 0, life, tick })
+  }
+
+  private drop(f: Fx): void {
+    this.scene.remove(f.mesh)
+    this.free(f.mesh)
+  }
+
+  private free(m: THREE.Mesh): void {
+    if (m.geometry !== this.dustPlane && m.geometry !== this.disc) m.geometry.dispose()
+    ;(m.material as THREE.Material).dispose()
+  }
+
+  private dust(x: number, z: number, level: 1 | 2 | 3, ice: boolean): void {
+    if (this.reduced && level < 3) return
+    const mesh = new THREE.Mesh(this.dustPlane, new THREE.MeshBasicMaterial({ map: this.textures.get(`dust-${ice ? 'ice-' : ''}${level}`)!, ...overlay }))
+    mesh.position.set(x, 0, z)
+    mesh.renderOrder = 19 + z * 2
+    this.add(mesh, 0.35, (k, m) => {
+      m.quaternion.copy(this.camera.quaternion)
+      m.scale.setScalar(0.55 + 0.5 * k)
+      ;(m.material as THREE.MeshBasicMaterial).opacity = 1 - k * k
+    })
+  }
+
+  private gust(e: { x: number; z: number; dx: number; dz: number }, range: number, wind: boolean): void {
+    if (!wind) return // lò xo đã có trong hình nhân vật
+    for (const [side, delay] of [[-0.35, 0], [0, 0.12], [0.35, 0.05]] as const) {
+      const bar = this.flat(new THREE.PlaneGeometry(1.1, 0.1).rotateX(-Math.PI / 2), '#ffffff', 16, 1)
+      bar.rotation.y = Math.atan2(-e.dz, e.dx)
+      this.add(bar, 0.3, (k, m) => {
+        const d = 0.8 + Math.max(0, k - delay) * (range - 0.8)
+        m.position.set(e.x + e.dx * d - e.dz * side, 0.5, e.z + e.dz * d + e.dx * side)
+        ;(m.material as THREE.MeshBasicMaterial).opacity = 1 - k * k
+      })
+    }
+  }
+
+  private blast(x: number, z: number, range: number): void {
+    const ring = this.flat(new THREE.RingGeometry(0.86, 1, 56).rotateX(-Math.PI / 2), '#ffffff', 9, 1)
+    ring.position.set(x, 0, z)
+    this.add(ring, 0.35, (k, m) => {
+      const r = range * (0.25 + 0.85 * Math.sqrt(k))
+      m.scale.set(r, 1, r)
+      ;(m.material as THREE.MeshBasicMaterial).opacity = 1 - k
+    })
+  }
+
+  private burst(f: Fighter): void {
+    for (let n = 0; n < 6; n++) {
+      const a = (n / 6) * Math.PI * 2 + 0.4
+      const bar = this.flat(new THREE.PlaneGeometry(0.32, 0.08), '#2b2a33', 60, 1)
+      const { x, y, z } = f
+      this.add(bar, 0.18, (k, m) => {
+        m.quaternion.copy(this.camera.quaternion)
+        m.position.set(x, y + 0.6, z)
+        m.rotateZ(a)
+        m.translateX(0.55 + 0.35 * k)
+        m.scale.setScalar(1 - k)
+      })
+    }
+  }
+
+  private moveCamera(at: { x: number; y: number; z: number }[], player: 0 | 1 | null, dt: number): void {
+    let { zoom } = this
+    // Dưới 1 lần thì nhìn giữa sàn; trên 1 lần thì đi theo người chơi
+    let x = COLS / 2
+    let z = ROWS / 2 + 0.6
+    if (player !== null && zoom > 1) {
+      const k = Math.min(1, (zoom - 1) / 0.6)
+      x += (at[player]!.x - x) * k
+      z += (at[player]!.z - z) * k
+    }
+    if (this.focus) {
+      this.focus.left -= dt
+      const p = at[this.focus.who]!
+      zoom = Math.max(1.8, zoom)
+      x = p.x
+      z = p.z - Math.max(-3, Math.min(0, p.y)) * 0.6
+      if (this.focus.left <= 0) this.focus = null
+    }
+    const k = ease(this.focus ? 7 : 10, dt)
+    this.look.x += (x - this.look.x) * k
+    this.look.z += (z - this.look.z) * k
+    this.look.zoom += (zoom - this.look.zoom) * k
+
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
+    this.shake = Math.max(0, this.shake - dt * 4)
+    const jolt = this.reduced ? 0 : this.shake * 0.09 * Math.sin(this.shake * 40)
+    // Đổi tiêu cự thay vì lùi máy quay, nên phối cảnh giống nhau ở mọi mức nhìn
+    const px = Math.min(w / 21.3, h / 12) * this.look.zoom
+    this.camera.fov = (2 * Math.atan(h / 2 / (px * DISTANCE)) * 180) / Math.PI
+    this.camera.position.set(this.look.x, Math.sin(PITCH) * DISTANCE + jolt, this.look.z + Math.cos(PITCH) * DISTANCE)
+    this.camera.rotation.set(-PITCH, 0, 0)
+    if (this.shift) this.camera.setViewOffset(w, h, -this.shift * w, 0, w, h)
+    else this.camera.clearViewOffset()
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld()
+  }
+}
+
+function rasterize(image: HTMLImageElement, width: number): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = width
+  c.height = Math.round((width * image.naturalHeight) / image.naturalWidth)
+  c.getContext('2d')!.drawImage(image, 0, 0, c.width, c.height)
+  return c
+}
+

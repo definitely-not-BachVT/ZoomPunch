@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Nảy không ngừng, canh đúng nhịp, đẩy đối thủ văng khỏi sàn.">
+<title>ProPunch</title>
+<link rel="icon" href="/src/assets/loxo-face.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Be+Vietnam+Pro:wght@600;700&display=swap">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<div id="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<canvas id="stage" role="img" aria-label="Sàn đấu bạt nhún 17 nhân 9 ô"></canvas>
+<div id="pops" aria-hidden="true"></div>
+
+<main id="menu">
+  <h1 class="logo" aria-label="ProPunch"></h1>
+  <p>Nảy không ngừng. Canh đúng nhịp,<br>đẩy đối thủ văng khỏi sàn.</p>
+  <fieldset id="roster"><legend class="hidden">Chọn nhân vật</legend></fieldset>
+  <div class="row">
+    <button id="play" class="btn primary" type="button">Đấu với máy</button>
+    <button id="open-how" class="btn" type="button">Cách chơi</button>
+    <button id="open-settings" class="btn" type="button">Cài đặt</button>
+  </div>
+</main>
+
+<section id="hud" aria-label="Trận đấu" hidden>
+  <div id="me" class="status"></div>
+  <div id="foe" class="status right"></div>
+  <button id="pause" class="round" type="button" aria-label="Tạm dừng"></button>
+  <div class="zoom">
+    <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
+    <button id="zoom-out" class="round" type="button" aria-label="Nhìn xa hơn"></button>
+  </div>
+  <div id="skills"></div>
+  <p id="hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> di chuyển <kbd>J</kbd> đánh thường</p>
+</section>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title">Cài đặt</h2>
+  <div class="cards">
+    <div class="card">
+      <label class="setting"><span><b>Mức nhìn</b><small>Trong trận, cuộn chuột cũng được.</small></span>
+        <span class="slider"><input id="set-zoom" type="range" min="0.4" max="2.5" step="0.05"><span><small>Rất xa</small><small>Gần</small></span></span></label>
+      <label class="setting"><span><b>Focus khi sắp bị knock out</b><small>Góc nhìn lia tới người sắp văng khỏi sàn.</small></span>
+        <input id="set-focus" type="checkbox" role="switch"></label>
+      <label class="setting"><span><b>Giảm chuyển động</b><small>Bớt bụi, bỏ rung màn hình và tắt focus.</small></span>
+        <input id="set-reduced" type="checkbox" role="switch"></label>
+      <label class="setting"><span><b>Âm lượng</b><small>Tiếng nảy, tiếng trúng đòn.</small></span>
+        <span class="slider"><input id="set-volume" type="range" min="0" max="1" step="0.05"><span><small>Tắt</small><small>To</small></span></span></label>
+    </div>
+    <div class="card">
+      <h3>Phím bấm</h3>
+      <dl class="keys">
+        <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Bay theo hướng</dd></div>
+        <div><dt><kbd>J</kbd></dt><dd>Đánh thường</dd></div>
+        <div><dt><kbd>K</kbd></dt><dd>Kỹ năng cơ bản 1</dd></div>
+        <div><dt><kbd>L</kbd></dt><dd>Kỹ năng cơ bản 2</dd></div>
+        <div><dt><kbd>I</kbd></dt><dd>Ult</dd></div>
+        <div><dt><kbd>Cuộn chuột</kbd></dt><dd>Nhìn gần hoặc xa</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Tạm dừng</dd></div>
+      </dl>
+    </div>
+  </div>
+  <div class="row">
+    <button id="resume" class="btn primary" type="button">Chơi tiếp</button>
+    <button id="quit" class="btn" type="button">Về màn hình chính</button>
+  </div>
+</dialog>
+
+<dialog id="how" aria-labelledby="how-title">
+  <h2 id="how-title">Cách chơi</h2>
+  <div class="cards">
+    <div class="card">
+      <ul>
+        <li>Nhân vật tự nảy. Bạn chỉ lái hướng bay, ô vàng là chỗ sắp đáp.</li>
+        <li>Đáp ra ngoài sàn là thua. Hãy đẩy đối thủ ra trước.</li>
+        <li>Mỗi lần gõ phím là một đòn, giữ phím không đánh tiếp.</li>
+        <li>Ô băng trơn nên văng xa hơn, ô cao su bám nên dừng sớm.</li>
+        <li>Ult phải chờ 20 giây đầu trận. Vùng đỏ hoặc trắng trên sàn là lúc nên né.</li>
+      </ul>
+    </div>
+    <div class="card" id="how-skills"></div>
+  </div>
+  <div class="row"><button id="close-how" class="btn primary" type="button">Đã hiểu</button></div>
+</dialog>
+
+<dialog id="result" aria-labelledby="result-title">
+  <h2 id="result-title"></h2>
+  <p id="result-text"></p>
+  <div class="row">
+    <button id="again" class="btn primary" type="button">Đấu lại</button>
+    <button id="home" class="btn" type="button">Về màn hình chính</button>
+  </div>
+</dialog>
+
+<p id="fatal" role="alert" hidden></p>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

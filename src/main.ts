@@ -1,0 +1,328 @@
+import { setVolume, sound, unlock } from './audio.ts'
+import { createBot, rng } from './bot.ts'
+import { CHARACTERS, type CharId, type Slot } from './data.ts'
+import { ICONS } from './icons.ts'
+import { assetUrl, View, ZOOM } from './render.ts'
+import { createState, DT, IDLE, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const IDS = Object.keys(CHARACTERS) as CharId[]
+const FACE: Record<CharId, string> = { bong: '#f9dc93', loxo: '#bfe3e6', ta: '#efb3a6' }
+const KEYS: Record<string, Slot> = { KeyJ: 0, KeyK: 1, KeyL: 2, KeyI: 3 }
+const LETTERS = ['J', 'K', 'L', 'I']
+const MOVES: Record<string, [number, number]> = { KeyW: [0, -1], KeyA: [-1, 0], KeyS: [0, 1], KeyD: [1, 0] }
+
+const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`
+const face = (id: CharId) => `<img class="face" alt="" src="${assetUrl(`${id}-face`)}" style="background: ${FACE[id]}">`
+const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
+
+// ---------- cài đặt, nhớ giữa các lần chơi
+const settings = { zoom: 1, focus: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId }
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
+  if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
+    const v = (saved as Record<string, unknown>)[k]
+    if (typeof v === typeof settings[k]) Object.assign(settings, { [k]: v })
+  }
+} catch { /* bộ nhớ bị chặn hoặc hỏng: dùng mặc định */ }
+settings.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, settings.zoom))
+if (!IDS.includes(settings.char)) settings.char = 'loxo'
+
+function applySettings(): void {
+  view.zoom = mode === 'menu' ? 1 : settings.zoom
+  view.focusOn = settings.focus
+  view.reduced = settings.reduced
+  document.body.classList.toggle('reduced', settings.reduced)
+  document.body.classList.toggle('far', mode !== 'menu' && settings.zoom < 0.8)
+  setVolume(settings.volume)
+  $<HTMLInputElement>('set-zoom').value = String(settings.zoom)
+  $<HTMLInputElement>('set-focus').checked = settings.focus
+  $<HTMLInputElement>('set-reduced').checked = settings.reduced
+  $<HTMLInputElement>('set-volume').value = String(settings.volume)
+  try { localStorage.setItem('propunch', JSON.stringify(settings)) } catch { /* không lưu được thì thôi */ }
+}
+
+// ---------- trạng thái
+let mode: 'menu' | 'play' | 'over' = 'menu'
+let paused = false
+let state: State
+let before: State
+let bots: [ReturnType<typeof createBot> | null, ReturnType<typeof createBot>]
+let clock = 0
+let overFor = 0
+let flightStart: ({ x: number; z: number } | null)[] = [null, null]
+const held = new Set<string>()
+let queued: Slot | null = null
+let view: View
+
+function start(next: 'menu' | 'play'): void {
+  mode = next
+  paused = false
+  const rest = IDS.filter(id => id !== settings.char)
+  state = createState(settings.char, pick(rest))
+  before = structuredClone(state)
+  const random = rng(Math.floor(Math.random() * 2 ** 31))
+  bots = [next === 'menu' ? createBot(0, random) : null, createBot(1, random)]
+  clock = 0
+  overFor = 0
+  flightStart = [null, null]
+  queued = null
+  view.reset()
+  view.shift = next === 'menu' ? 0.28 : 0
+  $('pops').replaceChildren()
+  tags = null
+  $('menu').hidden = next !== 'menu'
+  $('hud').hidden = next !== 'play'
+  if (next === 'play') buildHud()
+  applySettings()
+}
+
+function readInput(): Input {
+  let mx = 0
+  let mz = 0
+  for (const code of held) { mx += MOVES[code]![0]; mz += MOVES[code]![1] }
+  const press = queued
+  queued = null
+  return { mx, mz, press }
+}
+
+function onEvent(e: SimEvent): void {
+  view.handle(e, state)
+  const f = state.f[e.who]
+  const audible = mode !== 'menu'
+  if (e.type === 'land') {
+    if (audible) sound.bounce(CHARACTERS[f.char].m)
+    const from = flightStart[e.who]
+    if (from && !f.launched) {
+      flightStart[e.who] = null
+      const d = Math.round(Math.hypot(f.x - from.x, f.z - from.z))
+      if (d >= 2 && audible) pop(`Văng ${d} ô!`, f.x, 2, f.z)
+    }
+  } else if (e.type === 'cast' && e.slot === 3 && audible) {
+    sound.charge()
+    pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
+  } else if (e.type === 'strike' && audible) {
+    if (e.slot === 0) sound.basic()
+    else if (e.slot === 3) sound.ult()
+    else sound.skill()
+  } else if (e.type === 'hit') {
+    if (audible) sound.hit(e.speed)
+    if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
+  } else if (e.type === 'resist' && audible) pop('Không đẩy được!', f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible) pop('Bung sớm!', f.x, 2.4, f.z)
+  else if (e.type === 'fall' && audible) sound.fall()
+}
+
+function tick(): void {
+  before = structuredClone(state)
+  const a = bots[0] ? bots[0](state) : mode === 'play' ? readInput() : IDLE
+  step(state, [a, mode === 'over' ? IDLE : bots[1](state)])
+  state.events.forEach(onEvent)
+  if (mode === 'menu') { if (state.winner !== null && (overFor += DT) > 1.6) start('menu'); return }
+  if (mode === 'play' && !view.focusing) {
+    for (const e of state.events) if (e.type === 'hit' && e.slot !== 0) {
+      // Cả hai cùng sắp rơi thì ưu tiên người chơi
+      const who = willFall(state, 0) ? 0 : willFall(state, 1) ? 1 : null
+      if (who === null) continue
+      view.focusFall(who)
+      pop('Sắp văng!', state.f[who].x, 2.6, state.f[who].z)
+      break
+    }
+  }
+  if (mode === 'play' && state.winner !== null) mode = 'over'
+  if (mode === 'over') {
+    const was = overFor
+    overFor += DT
+    if (was < 1.3 && overFor >= 1.3) showResult()
+  }
+}
+
+function showResult(): void {
+  const { winner, f: [me, foe] } = state
+  const [title, text] = winner === 'draw' ? ['Hòa!', 'Cả hai rơi cùng lúc.']
+    : winner === 0 ? ['Bạn thắng!', `${CHARACTERS[foe.char].name} đã rơi khỏi sàn.`]
+    : ['Máy thắng!', `${CHARACTERS[me.char].name} đã rơi khỏi sàn.`]
+  $('result-title').textContent = title
+  $('result-text').textContent = `${text} Trận dài ${Math.round(state.t)} giây.`
+  if (winner === 0) sound.win()
+  else sound.lose()
+  $<HTMLDialogElement>('result').showModal()
+}
+
+// ---------- chữ bật ra và nhãn trên đầu
+function pop(text: string, x: number, y: number, z: number): void {
+  const p = view.project(x, y, z)
+  const el = document.createElement('div')
+  el.className = 'pop'
+  el.textContent = text
+  el.style.left = `${Math.min(innerWidth - 120, Math.max(120, p.x))}px`
+  el.style.top = `${Math.max(100, p.y)}px`
+  $('pops').append(el)
+  setTimeout(() => el.remove(), 900)
+}
+
+let tags: HTMLElement[] | null = null
+function updateTags(): void {
+  const show = mode !== 'menu' && settings.zoom <= 0.7
+  if (!show) { tags?.forEach(t => t.remove()); tags = null; return }
+  tags ??= ['Bạn', 'Máy'].map((t, i) => {
+    const el = document.createElement('div')
+    el.className = i ? 'tag foe' : 'tag'
+    el.textContent = t
+    $('pops').append(el)
+    return el
+  })
+  const at = state.f.map(f => view.project(f.x, f.y + 1.6, f.z))
+  // Hai nhãn sát nhau thì tách ra hai bên
+  const near = Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
+  tags.forEach((el, i) => {
+    const push = near ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
+    el.style.left = `${at[i]!.x + push}px`
+    el.style.top = `${at[i]!.y}px`
+    el.hidden = state.f[i]!.falling
+  })
+}
+
+// ---------- giao diện trong trận
+type SkillView = { button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string }
+let skillViews: SkillView[] = []
+let effectViews: { el: HTMLElement; shown: string }[] = []
+
+function buildHud(): void {
+  ;(['me', 'foe'] as const).forEach((id, i) => {
+    const c = CHARACTERS[state.f[i]!.char]
+    $(id).innerHTML = `${face(c.id)}<div><i>${i ? 'Máy' : 'Bạn'}</i><b>${c.name}</b></div><div class="effects"></div>`
+  })
+  effectViews = [...document.querySelectorAll<HTMLElement>('.effects')].map(el => ({ el, shown: '' }))
+  $('skills').replaceChildren()
+  skillViews = ([1, 2, 3] as const).map(slot => {
+    const skill = skillOf(state.f[0], slot)
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = slot === 3 ? 'skill ult' : 'skill'
+    button.title = skill.desc
+    button.innerHTML = `<kbd aria-hidden="true">${LETTERS[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
+    button.setAttribute('aria-keyshortcuts', LETTERS[slot]!)
+    // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
+    button.addEventListener('pointerdown', e => { e.preventDefault(); queued = slot })
+    button.addEventListener('click', e => { if (e.detail === 0) queued = slot })
+    $('skills').append(button)
+    return { button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
+  })
+}
+
+function updateHud(): void {
+  if (mode === 'menu') return
+  skillViews.forEach((v, n) => {
+    const slot = (n + 1) as Slot
+    const cd = state.f[0].cds[slot]
+    v.veil.style.transform = `scaleY(${cd / skillOf(state.f[0], slot).cd})`
+    const shown = cd > 0 ? String(Math.ceil(cd)) : ''
+    if (shown !== v.shown) v.left.textContent = v.shown = shown
+  })
+  effectViews.forEach((v, i) => {
+    const f = state.f[i]!
+    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.airborne && 'trenkhong'].filter(Boolean) as string[]
+    const shown = on.join()
+    if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span>${icon(n, 22)}</span>`).join('') }
+  })
+  $('hint').classList.toggle('gone', state.t > 6)
+}
+
+function setZoom(z: number): void {
+  settings.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, Math.round(z * 100) / 100))
+  applySettings()
+}
+
+function openSettings(): void {
+  if (mode === 'over') return
+  paused = mode === 'play'
+  held.clear()
+  $('settings-title').textContent = paused ? 'Tạm dừng' : 'Cài đặt'
+  $('resume').textContent = paused ? 'Chơi tiếp' : 'Xong'
+  $('quit').hidden = !paused
+  const d = $<HTMLDialogElement>('settings')
+  if (!d.open) d.showModal()
+}
+
+function showHow(): void {
+  const c = CHARACTERS[settings.char]
+  $('how-skills').innerHTML = `<h3>${c.name}</h3>` + c.skills.map((s, n) =>
+    `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? 'J' : icon(s.id, 26)}</span><div><b>${s.name} (${LETTERS[n]})</b><small>${s.desc}</small></div></div>`).join('')
+  $<HTMLDialogElement>('how').showModal()
+}
+
+function wire(): void {
+  document.querySelector('.logo')!.innerHTML = [...'ProPunch'].map((c, k) => {
+    const a = k < 3 ? 0 : (k - 3) / 4
+    return `<span aria-hidden="true" style="top: ${-1.6 * a * (1 - a)}em; color: var(${k < 3 ? '--paper' : '--yellow'})${c === 'P' ? '; font-size: 1.28em' : ''}">${c}</span>`
+  }).join('')
+  $('roster').insertAdjacentHTML('beforeend', IDS.map(id => {
+    const c = CHARACTERS[id]
+    return `<label class="choice"><input class="hidden" type="radio" name="char" value="${id}"${id === settings.char ? ' checked' : ''}>${face(id)}<span><span class="name">${c.name}</span><small>${c.tagline}</small></span></label>`
+  }).join(''))
+  $('roster').addEventListener('change', e => { settings.char = (e.target as HTMLInputElement).value as CharId; start('menu') })
+  $('pause').innerHTML = icon('pause', 24)
+  $('zoom-in').innerHTML = icon('plus', 24)
+  $('zoom-out').innerHTML = icon('minus', 24)
+
+  const click = (id: string, run: () => void) => $(id).addEventListener('click', e => { unlock(); run(); (e.currentTarget as HTMLElement).blur() })
+  click('play', () => start('play'))
+  click('open-settings', openSettings)
+  click('open-how', showHow)
+  click('close-how', () => $<HTMLDialogElement>('how').close())
+  click('pause', openSettings)
+  click('zoom-in', () => setZoom(settings.zoom * 1.2))
+  click('zoom-out', () => setZoom(settings.zoom / 1.2))
+  click('resume', () => $<HTMLDialogElement>('settings').close())
+  click('quit', () => { $<HTMLDialogElement>('settings').close(); start('menu') })
+  click('again', () => { $<HTMLDialogElement>('result').close(); start('play') })
+  click('home', () => { $<HTMLDialogElement>('result').close(); start('menu') })
+  $('settings').addEventListener('close', () => { paused = false })
+  $('result').addEventListener('cancel', e => e.preventDefault()) // phải chọn một trong hai nút
+
+  $('set-zoom').addEventListener('input', e => setZoom(Number((e.target as HTMLInputElement).value)))
+  $('set-focus').addEventListener('change', e => { settings.focus = (e.target as HTMLInputElement).checked; applySettings() })
+  $('set-reduced').addEventListener('change', e => { settings.reduced = (e.target as HTMLInputElement).checked; applySettings() })
+  $('set-volume').addEventListener('input', e => { settings.volume = Number((e.target as HTMLInputElement).value); applySettings() })
+
+  // Dùng mã phím vật lý, nên bộ gõ tiếng Việt không làm hỏng W A S D
+  addEventListener('keydown', e => {
+    if (mode !== 'play' || paused || e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.code === 'Escape') { e.preventDefault(); openSettings(); return }
+    if (e.code in MOVES) held.add(e.code)
+    else if (e.code in KEYS) { if (!e.repeat) queued = KEYS[e.code]! }
+    else return
+    e.preventDefault()
+  })
+  addEventListener('keyup', e => held.delete(e.code))
+  addEventListener('blur', () => held.clear())
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
+  $('stage').addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'menu') setZoom(settings.zoom * Math.exp(-e.deltaY * 0.0012)) }, { passive: false })
+  addEventListener('resize', () => view.resize(innerWidth, innerHeight))
+}
+
+let last = 0
+function frame(now: number): void {
+  requestAnimationFrame(frame)
+  // Khựng lâu thì bỏ qua phần thời gian thừa, không chạy bù
+  const dt = Math.min(0.1, (now - last) / 1000)
+  last = now
+  if (!paused) for (clock += dt; clock >= DT; clock -= DT) tick()
+  view.render(state, before, clock / DT, paused ? 0 : dt, mode === 'menu' ? null : 0)
+  updateHud()
+  updateTags()
+}
+
+try {
+  view = await View.create($<HTMLCanvasElement>('stage'))
+  view.resize(innerWidth, innerHeight)
+  wire()
+  start('menu')
+  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, view } })
+  requestAnimationFrame(t => { last = t; frame(t) })
+} catch (error) {
+  console.error(error)
+  $('fatal').textContent = 'Không mở được trò chơi. Trình duyệt cần bật WebGL 2; hãy thử bản mới của Edge, Chrome hoặc Firefox.'
+  $('fatal').hidden = false
+}

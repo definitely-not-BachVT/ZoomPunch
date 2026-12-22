@@ -1,0 +1,63 @@
+// Âm thanh tổng hợp tại chỗ, không cần tệp nào.
+let ctx: AudioContext | null = null
+let out: GainNode
+let volume = 0.6
+
+export function setVolume(v: number): void {
+  volume = v
+  if (ctx) out.gain.value = v * v * 0.5
+}
+
+/** Trình duyệt chỉ cho phát tiếng sau khi người chơi bấm gì đó. */
+export function unlock(): void {
+  if (!ctx) {
+    ctx = new AudioContext()
+    out = ctx.createGain()
+    out.connect(ctx.destination)
+    setVolume(volume)
+  }
+  void ctx.resume()
+}
+
+function tone(from: number, to: number, time: number, gain: number, type: OscillatorType = 'sine', delay = 0): void {
+  if (!ctx || volume === 0) return
+  const t = ctx.currentTime + delay
+  const osc = ctx.createOscillator()
+  const g = ctx.createGain()
+  osc.type = type
+  osc.frequency.setValueAtTime(from, t)
+  osc.frequency.exponentialRampToValueAtTime(to, t + time)
+  g.gain.setValueAtTime(gain, t)
+  g.gain.exponentialRampToValueAtTime(0.001, t + time)
+  osc.connect(g).connect(out)
+  osc.start(t)
+  osc.stop(t + time)
+}
+
+function noise(time: number, gain: number, cutoff: number): void {
+  if (!ctx || volume === 0) return
+  const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * time), ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let n = 0; n < data.length; n++) data[n] = (Math.random() * 2 - 1) * (1 - n / data.length)
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'lowpass'
+  filter.frequency.value = cutoff
+  const g = ctx.createGain()
+  g.gain.value = gain
+  source.connect(filter).connect(g).connect(out)
+  source.start()
+}
+
+export const sound = {
+  bounce: (mass: number) => tone(260 / mass, 520 / mass, 0.12, 0.1 * mass),
+  basic: () => noise(0.08, 0.25, 2400),
+  skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },
+  charge: () => tone(120, 620, 0.55, 0.22, 'sawtooth'),
+  ult: () => { noise(0.5, 0.9, 700); tone(160, 40, 0.5, 0.6) },
+  hit: (speed: number) => { noise(0.1, Math.min(0.8, 0.2 + speed * 0.1), 1200); tone(220, 90, 0.14, Math.min(0.6, 0.15 + speed * 0.08), 'square') },
+  fall: () => tone(700, 90, 0.9, 0.35, 'triangle'),
+  win: () => [523, 659, 784, 1047].forEach((f, n) => tone(f, f, 0.28, 0.3, 'triangle', n * 0.12)),
+  lose: () => [392, 330, 262].forEach((f, n) => tone(f, f, 0.32, 0.3, 'triangle', n * 0.16)),
+}
