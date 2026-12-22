@@ -137,7 +137,8 @@ function tick(): void {
     if (Math.floor(f.act!.t * 5) !== Math.floor((f.act!.t - DT) * 5)) sound.suck(full)
   }
   if (mode === 'play' && !view.focusing) {
-    for (const e of state.events) if (e.type === 'hit' && e.slot !== 0) {
+    // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
+    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who].launched)) {
       // Cả hai cùng sắp rơi thì ưu tiên người chơi
       const who = willFall(state, 0) ? 0 : willFall(state, 1) ? 1 : null
       if (who === null) continue

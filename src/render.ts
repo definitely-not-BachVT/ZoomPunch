@@ -227,7 +227,7 @@ export class View {
     ;([0, 1] as const).forEach(i => {
       const f = s.f[i]
       const g = this.arrows[i]
-      g.visible = !f.falling && !f.launched
+      g.visible = !f.falling && !f.stun
       const dx = f.act?.dx ?? f.fx
       const dz = f.act?.dz ?? f.fz
       const far = Math.max(1, 0.8 / this.look.zoom) // nhìn xa thì phóng to để còn thấy
@@ -244,12 +244,18 @@ export class View {
     this.ring.visible = me !== null && !me.falling
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
-      const left = (me.launched ? 0 : me.rest) + landIn(me)
+      const air = landIn(me)
+      const left = me.rest + air
       // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp
-      this.beat.color.set(!me.launched && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : '#127a75')
-      const moved = (n: 'x' | 'z') => (me.launched ? me[n === 'x' ? 'kx' : 'kz'] : s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) : 0)
+      this.beat.color.set(!me.stun && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : '#127a75')
+      // Đường đi tới lúc đáp: phần tự lái cộng phần bị đẩy; lúc lún vào bạt thì phần bị đẩy tạm dừng
+      const drift = (n: 'x' | 'z') => {
+        const k = n === 'x' ? me.kx : me.kz
+        const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
+        return v * left + k * air
+      }
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
-      else this.floor.setTarget(me.x + moved('x') * left, me.z + moved('z') * left)
+      else this.floor.setTarget(me.x + drift('x'), me.z + drift('z'))
     } else this.floor.setTarget(null)
 
     this.floor.update(dt)
@@ -291,7 +297,7 @@ export class View {
     // Bông có hoạt cảnh riêng cho K, L, I; các chiêu khác dùng dáng chung
     const shown = windup ? act.slot : slot
     const show: Pose | null = f.char === 'bong' && shown ? bongPose(shown, windup ? 'windup' : active ? 'active' : 'after', k, active ? act!.t : 0) : null
-    const [body, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.launched ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
+    const [body, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.stun || f.falling ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
     const [dx, dz] = act ? [act.dx, act.dz] : slot !== null ? a.dir : [f.fx, f.fz]
     const view = viewOf(dx, dz)
     const flip = dx < 0 ? -1 : 1
@@ -331,6 +337,7 @@ export class View {
     a.shadow.position.set(p.x, 0, p.z)
     a.shadow.scale.set(r, 1, r)
 
+    if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
     if (f.launched) {
       a.trail -= dt
       if (a.trail <= 0) {
@@ -424,6 +431,21 @@ export class View {
       m.scale.setScalar(0.55 + 0.5 * k)
       ;(m.material as THREE.MeshBasicMaterial).opacity = 1 - k * k
     })
+  }
+
+  /** Ba ngôi sao quay trên đầu lúc choáng. */
+  private stars(p: { x: number; y: number; z: number }, order: number): void {
+    const turn = this.reduced ? 0 : performance.now() / 140
+    for (let n = 0; n < 3; n++) {
+      const a = turn + (n * Math.PI * 2) / 3
+      for (const [r, tint, shift] of [[0.2, '#2b2a33', 0], [0.13, '#f5b82e', 0.01]] as const) {
+        const points = Array.from({ length: 10 }, (_, k) => new THREE.Vector2(Math.sin(k * Math.PI / 5), Math.cos(k * Math.PI / 5)).multiplyScalar(k % 2 ? r * 0.5 : r))
+        const star = this.flat(new THREE.ShapeGeometry(new THREE.Shape(points)), tint, order + (Math.sin(a) > 0 ? 0.03 : -0.03) + shift, 1)
+        star.quaternion.copy(this.camera.quaternion)
+        star.position.set(p.x + Math.cos(a) * 0.5, p.y + 1.7, p.z + Math.sin(a) * 0.3)
+        this.live.add(star)
+      }
+    }
   }
 
   /** Không khí xoáy tụ vào: các vệt cong quay quanh người, nhỏ dần vào tâm. power càng lớn quay càng nhanh. */

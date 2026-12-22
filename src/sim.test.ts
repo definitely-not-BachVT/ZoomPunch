@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHARACTERS, type CharId, type Slot } from './data.ts'
-import { bounceTime, createState, DT, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { CHARACTERS, type CharId, type Slot, STUN } from './data.ts'
+import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
@@ -286,10 +286,11 @@ test('đang gồng Ult mà bị đẩy thì không mất Ult, không tung sớm'
   run(s, 0.3); assert.equal(s.waves.length, 1)
 })
 
-test('đang văng thì không bắt đầu chiêu mới', () => {
+test('đang choáng thì không bắt đầu chiêu mới, hết choáng thì được dù còn văng', () => {
   const s = createState('bong', 'loxo')
-  s.f[0].launched = true; s.f[0].kx = 5
+  s.f[0].launched = true; s.f[0].stun = 0.35; s.f[0].kx = 5
   assert.ok(!run(s, 0.3, press(1)).some(e => e.type === 'cast' && e.who === 0))
+  assert.ok(run(s, 0.1, press(1)).some(e => e.type === 'cast' && e.who === 0)); assert.ok(s.f[0].launched)
 })
 
 test('hai người cùng tung chiêu trong một bước: kết quả đối xứng', () => {
@@ -315,13 +316,40 @@ test('Động đất: ở cao hơn 1 ô thì né được', () => {
 })
 
 test('dự đoán knock out khớp với kết quả thật', () => {
-  let falls = 0
+  let count = 0
   for (const id of IDS) for (let v = 1; v <= 14; v++) {
     const s = createState('loxo', id)
     s.f[1].x = 9.5; s.f[1].kx = v; s.f[1].launched = true; s.f[0].x = 1.5
     const predicted = willFall(s, 1)
-    while (s.f[1].launched && !s.f[1].falling) step(s, [IDLE, IDLE])
-    assert.equal(predicted, s.f[1].falling, `${id} ${v}`); falls += Number(predicted)
+    assert.ok(!predicted || falls(s, 1)) // chắc chắn rơi thì đứng yên cũng rơi
+    while (s.f[1].launched && !s.f[1].falling) step(s, [IDLE, { mx: -1, mz: 0, press: null }])
+    if (predicted) assert.ok(s.f[1].falling, `${id} ${v}`)
+    count += Number(predicted)
   }
-  assert.ok(falls > 0 && falls < 42)
+  assert.ok(count > 0 && count < 42)
+})
+
+test('choáng đúng giờ: 0,35 giây với kỹ năng, 0,6 giây với Ult; trúng lại thì tính lại từ đầu', () => {
+  for (const [slot, time] of [[1, STUN.skill], [3, STUN.ult]] as const) {
+    const s = duel('loxo', 'bong')
+    step(s, [press(slot), IDLE])
+    for (let n = 0; n < 120 && !s.f[1].stun; n++) step(s, [IDLE, IDLE])
+    near(s.f[1].stun, time, 1e-6)
+    let t = 0
+    for (; s.f[1].stun; t += DT) step(s, [IDLE, IDLE])
+    near(t, time, DT * 1.5)
+  }
+})
+
+test('tự cứu: đòn vừa thì lái ngược là trụ lại, đòn mạnh vẫn rơi, lướt vào thì cứu được nhiều hơn', () => {
+  const fate = (kx: number, input: Input) => {
+    const s = createState('loxo', 'bong')
+    Object.assign(s.f[1], { x: 13.5, kx, launched: true, stun: STUN.skill }); s.f[0].x = 1.5
+    return falls(s, 1, input) ? 'rơi' : 'trụ'
+  }
+  const back: Input = { mx: -1, mz: 0, press: null }
+  const first = (input: Input) => { for (let v = 1; v < 40; v += 0.25) if (fate(v, input) === 'rơi') return v; return 40 }
+  assert.ok(first(IDLE) < first(back), 'lái ngược có ích')
+  assert.ok(first(back) < first({ ...back, press: 2 }), 'lướt có ích')
+  assert.equal(fate(20, { ...back, press: 2 }), 'rơi')
 })

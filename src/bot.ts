@@ -1,6 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { COLS, ROWS, tileAt, type Slot } from './data.ts'
-import { isChanneling, landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { escapes, falls, isChanneling, landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
@@ -27,6 +27,7 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
   let press: Slot | null = null
   let miss = 0 // ngắm lệch chừng này radian
   let jump = false // cú đáp tới có canh nhịp không
+  let saving = false // đang tự cứu: giữ hướng, đừng quay về đối thủ
 
   return s => {
     const f = s.f[me]
@@ -35,7 +36,7 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
     const o = memory.length > DELAY ? memory.shift()! : memory[0]!
     if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
-    if (f.act?.phase === 'windup') { // đang diễn thì vẫn ngắm theo đối thủ
+    if (f.act?.phase === 'windup' && !saving) { // đang diễn thì vẫn ngắm theo đối thủ
       const a = Math.atan2(o.z - f.z, o.x - f.x) + miss
       mx = Math.cos(a)
       mz = Math.sin(a)
@@ -48,6 +49,14 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
     think = 6 + Math.floor(random() * 9)
 
     press = null
+    if (f.launched && !f.stun && !f.act && falls(s, me)) { // sắp rơi: lái ngược lại, thường nhớ dùng chiêu cứu
+      const d = Math.hypot(f.kx, f.kz) || 1
+      mx = -f.kx / d
+      mz = -f.kz / d
+      saving = true
+      return { mx, mz, press: random() < 0.6 ? escapes(f)[0] ?? null : null, jump: tap, hold }
+    }
+    if (!f.act) saving = false
     if (f.act?.phase !== 'windup') [mx, mz] = steer(f, o, random)
     const slot = choose(f, o, random)
     if (slot !== null) {
@@ -87,7 +96,7 @@ function steer(f: Fighter, o: Seen, random: () => number): [number, number] {
 }
 
 function choose(f: Fighter, o: Seen, random: () => number): Slot | null {
-  if (f.act || f.launched || o.launched && random() < 0.7) return null
+  if (f.act || f.stun || o.launched && random() < 0.7) return null
   const dx = o.x - f.x
   const dz = o.z - f.z
   const d = Math.hypot(dx, dz) || 1

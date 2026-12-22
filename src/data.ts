@@ -108,7 +108,7 @@ export const LEAP_REACH = 5
 export const HEAVY = { m: 1.5, mu: 1.3 }
 /** Chiêu tỏa tròn: đủ lực trong nửa bán kính trong, ra tới rìa còn chừng này. Nhờ vậy chạy né có ích. */
 export const RIM = 0.4
-/** Chậm hơn tốc độ này lúc chạm sàn thì điều khiển lại được. */
+/** Chậm hơn tốc độ này lúc chạm sàn thì coi như hết văng. */
 export const RECOVER = 1
 /** Gõ sớm chừng này giây vẫn được nhận. */
 export const BUFFER = 0.12
@@ -118,6 +118,8 @@ export const DIAGONAL_GRACE = 0.08
 export const CHANNEL_SPEED = 0.7
 /** Lúc diễn vẫn xoay được hướng, tới khi còn chừng này giây thì khóa. */
 export const AIM_LOCK = 0.1
+/** Choáng: trúng kỹ năng hoặc Ult thì mất điều khiển chừng này giây. Hết choáng vẫn còn văng nhưng lái và ra chiêu được. */
+export const STUN = { skill: 0.35, ult: 0.6 }
 /** Trúng kỹ năng khi còn đang văng: mỗi đòn mạnh thêm step, cộng tối đa max lần. */
 export const COMBO = { step: 0.2, max: 2 }
 /** Trúng đánh thường thì đi chậm lại một lúc. */

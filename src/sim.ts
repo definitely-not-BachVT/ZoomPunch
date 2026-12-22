@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, STUN, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -47,6 +47,8 @@ export type Fighter = {
   turn: number
   /** Đang văng vì kỹ năng: mất điều khiển. */
   launched: boolean
+  /** Còn mất điều khiển chừng này giây. */
+  stun: number
   falling: boolean
   cds: [number, number, number, number]
   act: Act | null
@@ -100,7 +102,7 @@ const SIDES = [0, 1] as const
 export function createFighter(char: CharId, x: number, z: number, fx: number): Fighter {
   return {
     char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, kx: 0, kz: 0, fx, fz: 0, turn: 0,
-    launched: false, falling: false,
+    launched: false, stun: 0, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
     act: null, buf: null, unstoppable: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
   }
@@ -132,12 +134,14 @@ function control(s: State, i: 0 | 1, input: Input): void {
   f.unstoppable = Math.max(0, f.unstoppable - DT)
   f.heavy = Math.max(0, f.heavy - DT)
   f.slow = Math.max(0, f.slow - DT)
+  f.stun = f.launched ? Math.max(0, f.stun - DT) : 0
+  if (f.stun < 1e-9) f.stun = 0
   if (f.buf && (f.buf.t -= DT) <= 0) f.buf = null
   if (input.press !== null) f.buf = { slot: input.press, t: BUFFER }
   if (f.falling) return
   timing(s, i, input)
-  if (!f.launched) face(f, input)
-  if (!f.buf || f.act || f.launched || f.cds[f.buf.slot] > 1e-9) return
+  if (!f.stun) face(f, input)
+  if (!f.buf || f.act || f.stun || f.cds[f.buf.slot] > 1e-9) return
 
   const { slot } = f.buf
   const skill = skillOf(f, slot)
@@ -165,7 +169,7 @@ function timing(s: State, i: 0 | 1, input: Input): void {
   if (was <= TIMED.window && f.since > TIMED.window + 1e-9) f.tap = null // hết khoảng của cú đáp trước, bắt đầu lượt mới
   if (!input.jump || f.tap !== null) return
   f.tap = 0
-  if (f.since <= TIMED.window + 1e-9 && !f.launched) boost(s, i)
+  if (f.since <= TIMED.window + 1e-9 && !f.stun) boost(s, i)
 }
 
 function boost(s: State, i: 0 | 1): void {
@@ -235,7 +239,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
   if (dashing) {
     vx += (act.dx * skill!.range) / skill!.active
     vz += (act.dz * skill!.range) / skill!.active
-  } else if (!f.launched && !f.falling) {
+  } else if (!f.stun && !f.falling) {
     const len = Math.max(1, Math.hypot(input.mx, input.mz))
     const v = (c.speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1)) / len
     vx += input.mx * v
@@ -290,7 +294,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
     s.events.push({ type: 'land', who: i, x: f.x, z: f.z })
     f.since = 0
     f.boost = false
-    if (f.tap !== null && f.tap <= TIMED.window + 1e-9 && !f.launched) boost(s, i)
+    if (f.tap !== null && f.tap <= TIMED.window + 1e-9 && !f.stun) boost(s, i)
   }
   return landed
 }
@@ -450,18 +454,35 @@ function resolve(s: State, hits: Hit[]): void {
       f.boost = false
       f.vy += v * Math.sin(a)
       f.launched = true
+      f.stun = h.slot === 3 ? STUN.ult : STUN.skill
       if (h.skill.target === 'airborne') f.airborne = true
     }
     s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v, timed: h.timed, combo: basic ? 0 : f.combo })
   }
 }
 
-/** Người này chắc chắn rơi khỏi sàn nếu không có gì xen vào? */
-export function willFall(s: State, i: 0 | 1): boolean {
+/** Người đang văng có rơi không, nếu cứ lái hướng này (và bấm chiêu này) còn đối thủ đứng yên? */
+export function falls(s: State, i: 0 | 1, input: Input = IDLE): boolean {
   if (!s.f[i].launched) return false
   const c = structuredClone(s)
   c.waves = []
   c.f[other(i)].act = null
-  for (let n = 0; n < 600 && c.f[i].launched && !c.f[i].falling; n++) step(c, [IDLE, IDLE])
+  const pair: [Input, Input] = i === 0 ? [input, IDLE] : [IDLE, input]
+  for (let n = 0; n < 600 && c.f[i].launched && !c.f[i].falling; n++) step(c, pair)
   return c.f[i].falling
+}
+
+/** Chiêu kéo được mình về: lướt hoặc phóng, đã hồi xong. */
+export const escapes = (f: Fighter): Slot[] =>
+  ([1, 2, 3] as const).filter(slot => f.cds[slot] <= 0 && ['dash', 'leap'].includes(skillOf(f, slot).kind))
+
+/** Chắc chắn rơi: lái ngược hướng văng hay lái vào giữa, kèm chiêu cứu nào cũng không kịp. */
+export function willFall(s: State, i: 0 | 1): boolean {
+  const f = s.f[i]
+  if (!falls(s, i)) return false
+  const ways = [[-f.kx, -f.kz], [COLS / 2 - f.x, ROWS / 2 - f.z]].map(([x, z]) => {
+    const d = Math.hypot(x!, z!) || 1
+    return { mx: x! / d, mz: z! / d }
+  })
+  return ways.every(way => [null, ...escapes(f)].every(press => falls(s, i, { ...way, press })))
 }
