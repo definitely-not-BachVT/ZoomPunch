@@ -57,6 +57,12 @@ export const sound = {
     ta: () => { noise(0.14, 0.7, 240); tone(95, 38, 0.24, 0.5) },
   },
   timed: () => { tone(660, 990, 0.12, 0.16, 'triangle'); tone(990, 1320, 0.14, 0.12, 'triangle', 0.07) },
+  pull: () => tone(260, 720, 0.13, 0.2, 'triangle'),
+  cannon: () => { noise(0.35, 1, 520); tone(170, 34, 0.38, 0.75); noise(0.5, 0.25, 3200) },
+  dash: () => { noise(0.3, 0.35, 2600); tone(300, 760, 0.22, 0.1) },
+  /** Một nhịp hút gió; full 0–1 là đã vận bao nhiêu. */
+  suck: (full: number) => { noise(0.3, 0.12 + 0.25 * full, 500 + 1800 * full); tone(110 + 170 * full, 150 + 260 * full, 0.26, 0.06 + 0.1 * full) },
+  deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },
   charge: () => tone(120, 620, 0.55, 0.22, 'sawtooth'),

@@ -32,11 +32,19 @@ export type Skill = {
   duck?: number
   /** Hất sang bên thay vì tới trước. */
   sideways?: boolean
-  /** Tốc độ hút (channel) hoặc tốc độ sóng (wave), ô/giây. */
+  /** Tốc độ hút ở rìa (channel) hoặc tốc độ sóng (wave), ô/giây. */
   speed?: number
-  /** Lực còn lại khi bị ép tung sớm, theo phần đã vận 0–1. Riêng từng chiêu. */
+  /** Tốc độ hút ở tâm (channel). */
+  core?: number
+  /** Lực còn lại ở rìa, giảm đều từ tâm ra. Không có thì theo RIM. */
+  rim?: number
+  /** Bị giật lùi chừng này ô khi ra đòn. */
+  recoil?: number
+  /** Lực khi bung, theo phần đã vận 0–1: thả phím sớm hay bị ép bung đều tính như nhau. Riêng từng chiêu. */
   early?: (done: number) => number
   self?: 'unstoppable' | 'heavy'
+  /** Miễn đẩy bao nhiêu giây đầu; không có thì suốt lúc ra chiêu. */
+  immune?: number
   target?: 'airborne'
 }
 
@@ -64,12 +72,12 @@ const ULT_CD = 20
 export const CHARACTERS: Record<CharId, Character> = {
   bong: {
     id: 'bong', name: 'Bông', tagline: 'Nhẹ, nảy cao, dễ văng xa',
-    m: 0.8, h: 1.6, g: 16, mu: 0.55, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
+    m: 0.8, h: 1.6, g: 16, mu: 0.65, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
     skills: [
       { id: 'phuibong', name: 'Phủi bông', desc: 'Thò tay bông ra phủi.', kind: 'melee', interrupt: 'none', cd: 1 / 0.9, windup: 0.15, active: HIT, power: 0.4, angle: 0, range: 1.3 },
-      { id: 'thoibay', name: 'Thổi bay', desc: 'Thổi một luồng gió thẳng 4 ô, đẩy lùi.', kind: 'line', interrupt: 'force', cd: 3, windup: 0.35, active: 0.15, power: 2.3, angle: 10, range: 4, half: 0.75 },
-      { id: 'luotmay', name: 'Lướt mây', desc: 'Lướt 3 ô, chạm ai thì hất người đó sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.3, power: 2.6, angle: 20, range: 3, half: 0.75, sideways: true },
-      { id: 'baobong', name: 'Bão bông', desc: 'Hút đối thủ trong 3 ô suốt 2 giây, rồi thổi bung ra. Trong lúc hút không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 12, windup: 0.6, active: 2, angle: 15, range: 3, speed: 3.2, self: 'unstoppable', early: done => 0.5 + 0.5 * done },
+      { id: 'daibac', name: 'Đại bác không khí', desc: 'Lôi khẩu đại bác to hơn cả người ra rồi khai hỏa: cột khí thẳng 5 ô. Bông bị giật lùi nửa ô.', kind: 'line', interrupt: 'force', cd: 4, windup: 0.45, active: 0.15, power: 3.2, angle: 10, range: 5, half: 0.9, recoil: 0.5 },
+      { id: 'luotmay', name: 'Lướt không khí', desc: 'Bẹp người lấy đà rồi trượt 3,5 ô, hất người trên đường lướt sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.35, power: 2.6, angle: 20, range: 3.5, half: 0.75, sideways: true },
+      { id: 'matbao', name: 'Mắt Bão', desc: 'Giữ phím để hút đối thủ trong 4 ô, thả ra là bung. Giữ càng lâu (tối đa 5 giây) và đối thủ càng gần thì đẩy càng mạnh. Chỉ 2 giây đầu là không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 14, windup: 0.8, active: 5, angle: 15, range: 4, rim: 0.3, speed: 1.5, core: 4.5, self: 'unstoppable', immune: 2, early: done => 0.25 + 0.75 * done },
     ],
   },
   loxo: {
@@ -106,6 +114,8 @@ export const RECOVER = 1
 export const BUFFER = 0.12
 /** Nhả hai phím chéo lệch nhau dưới chừng này giây vẫn giữ hướng chéo. */
 export const DIAGONAL_GRACE = 0.08
+/** Đang vận chiêu thì chỉ còn đi nhanh chừng này. */
+export const CHANNEL_SPEED = 0.7
 /** Lúc diễn vẫn xoay được hướng, tới khi còn chừng này giây thì khóa. */
 export const AIM_LOCK = 0.1
 /** Trúng kỹ năng khi còn đang văng: mỗi đòn mạnh thêm step, cộng tối đa max lần. */

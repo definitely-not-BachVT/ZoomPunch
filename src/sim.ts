@@ -1,9 +1,9 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
-export type Input = { mx: number; mz: number; press: Slot | null; jump?: boolean }
+export type Input = { mx: number; mz: number; press: Slot | null; jump?: boolean; /** Đang giữ phím Ult: chiêu vận chỉ bung khi thả. */ hold?: boolean }
 export const IDLE: Input = { mx: 0, mz: 0, press: null }
 
 export type Act = {
@@ -118,7 +118,7 @@ export function step(s: State, inputs: readonly [Input, Input]): void {
   for (const i of SIDES) control(s, i, inputs[i]) // cả hai cùng ngắm theo vị trí cũ
   const landed = SIDES.map(i => move(s, i, inputs[i], pulls[i]))
   const hits: Hit[] = []
-  for (const i of SIDES) runAct(s, i, landed[i]!, hits)
+  for (const i of SIDES) runAct(s, i, landed[i]!, inputs[i].hold ?? false, hits)
   runWaves(s, hits)
   resolve(s, hits)
 
@@ -205,7 +205,7 @@ function pullOn(s: State, i: 0 | 1): [number, number] {
   const z = c.z - f.z
   const d = Math.hypot(x, z)
   if (d > skill.range || d < 0.5) return [0, 0]
-  const v = skill.speed! / massOf(f)
+  const v = (skill.speed! + (skill.core! - skill.speed!) * (1 - d / skill.range)) / massOf(f)
   return [(x / d) * v, (z / d) * v]
 }
 
@@ -227,13 +227,17 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
 
   let vx = f.kx + pull[0]
   let vz = f.kz + pull[1]
+  if (act?.phase === 'active' && skill!.recoil) {
+    vx -= (act.dx * skill!.recoil) / skill!.active
+    vz -= (act.dz * skill!.recoil) / skill!.active
+  }
   const dashing = act?.phase === 'active' && skill!.kind === 'dash'
   if (dashing) {
     vx += (act.dx * skill!.range) / skill!.active
     vz += (act.dz * skill!.range) / skill!.active
   } else if (!f.launched && !f.falling) {
     const len = Math.max(1, Math.hypot(input.mx, input.mz))
-    const v = (c.speed * (isChanneling(f) ? 0.4 : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1)) / len
+    const v = (c.speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1)) / len
     vx += input.mx * v
     vz += input.mz * v
   }
@@ -291,7 +295,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
   return landed
 }
 
-function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
+function runAct(s: State, i: 0 | 1, landed: boolean, hold: boolean, hits: Hit[]): void {
   const f = s.f[i]
   const act = f.act
   if (!act) return
@@ -306,7 +310,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
     act.y0 = f.y
     act.z0 = f.z
     if (skill.kind === 'landing') return // chờ cú đáp kế tiếp
-    if (skill.self === 'unstoppable') f.unstoppable = skill.active + DT
+    if (skill.self === 'unstoppable') f.unstoppable = (skill.immune ?? skill.active) + DT
     if (skill.kind !== 'leap' && skill.kind !== 'channel') strike(s, i, act) // hai loại này tự báo lúc giáng, lúc bung
     if (skill.kind === 'wave') {
       s.waves.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, dist: 0, hit: false, timed: act.timed })
@@ -323,7 +327,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
     act.hit = true
     hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: 1, timed: act.timed })
   }
-  const done = act.t >= skill.active - 1e-9
+  const done = act.t >= skill.active - 1e-9 || (skill.kind === 'channel' && !hold)
 
   switch (skill.kind) {
     case 'melee':
@@ -363,7 +367,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
     case 'channel':
       if (done) {
         strike(s, i, act)
-        radial(s, i, hits, 1)
+        radial(s, i, hits, skill.early!(Math.min(1, act.t / skill.active)))
       }
       break
     case 'wave':
@@ -388,8 +392,8 @@ function radial(s: State, i: 0 | 1, hits: Hit[], scale: number): void {
   const d = Math.hypot(x, z)
   if (d > skill.range) return
   const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
-  const rim = Math.max(0, d / skill.range - 0.5) * 2
-  hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: scale * (1 - (1 - RIM) * rim), timed: act.timed })
+  const fall = skill.rim === undefined ? (1 - RIM) * Math.max(0, d / skill.range - 0.5) * 2 : ((1 - skill.rim) * d) / skill.range
+  hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: scale * (1 - fall), timed: act.timed })
 }
 
 function runWaves(s: State, hits: Hit[]): void {

@@ -3,7 +3,7 @@ import { createBot, rng } from './bot.ts'
 import { CHARACTERS, type CharId, type Slot } from './data.ts'
 import { ICONS } from './icons.ts'
 import { assetUrl, View, ZOOM } from './render.ts'
-import { createState, DT, IDLE, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { createState, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const IDS = Object.keys(CHARACTERS) as CharId[]
@@ -54,6 +54,7 @@ let flightStart: ({ x: number; z: number } | null)[] = [null, null]
 const held = new Set<string>()
 let queued: Slot | null = null
 let jump = false
+let hold = false // đang giữ phím hoặc nút Ult
 let view: View
 
 function start(next: 'menu' | 'play'): void {
@@ -69,6 +70,7 @@ function start(next: 'menu' | 'play'): void {
   flightStart = [null, null]
   queued = null
   jump = false
+  hold = false
   view.reset()
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
@@ -83,7 +85,7 @@ function readInput(): Input {
   let mx = 0
   let mz = 0
   for (const code of held) { mx += MOVES[code]![0]; mz += MOVES[code]![1] }
-  const input = { mx, mz, press: queued, jump }
+  const input = { mx, mz, press: queued, jump, hold }
   queued = null
   jump = false
   return input
@@ -106,8 +108,13 @@ function onEvent(e: SimEvent): void {
   } else if (e.type === 'cast' && e.slot === 3 && audible) {
     sound.charge()
     pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
-  } else if (e.type === 'strike' && audible) {
+  } else if (e.type === 'cast' && audible && skillOf(f, e.slot).recoil) sound.pull()
+  else if (e.type === 'strike' && audible) {
+    const { kind, recoil } = skillOf(f, e.slot)
     if (e.slot === 0) sound.basic()
+    else if (recoil) sound.cannon()
+    else if (kind === 'dash') sound.dash()
+    else if (kind === 'channel') sound.deflate()
     else if (e.slot === 3) sound.ult()
     else sound.skill()
   } else if (e.type === 'hit') {
@@ -125,6 +132,10 @@ function tick(): void {
   step(state, [a, mode === 'over' ? IDLE : bots[1](state)])
   state.events.forEach(onEvent)
   if (mode === 'menu') { if (state.winner !== null && (overFor += DT) > 1.6) start('menu'); return }
+  for (const f of state.f) if (isChanneling(f)) { // tiếng hút gió, dồn dập dần
+    const full = f.act!.t / skillOf(f, 3).active
+    if (Math.floor(f.act!.t * 5) !== Math.floor((f.act!.t - DT) * 5)) sound.suck(full)
+  }
   if (mode === 'play' && !view.focusing) {
     for (const e of state.events) if (e.type === 'hit' && e.slot !== 0) {
       // Cả hai cùng sắp rơi thì ưu tiên người chơi
@@ -210,7 +221,7 @@ function buildHud(): void {
     button.innerHTML = `<kbd aria-hidden="true">${LETTERS[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
     button.setAttribute('aria-keyshortcuts', LETTERS[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
-    button.addEventListener('pointerdown', e => { e.preventDefault(); queued = slot })
+    button.addEventListener('pointerdown', e => { e.preventDefault(); queued = slot; if (slot === 3) hold = true })
     button.addEventListener('click', e => { if (e.detail === 0) queued = slot })
     $('skills').append(button)
     return { button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
@@ -244,6 +255,7 @@ function openSettings(): void {
   if (mode === 'over') return
   paused = mode === 'play'
   held.clear()
+  hold = false
   $('settings-title').textContent = paused ? 'Tạm dừng' : 'Cài đặt'
   $('resume').textContent = paused ? 'Chơi tiếp' : 'Xong'
   $('quit').hidden = !paused
@@ -299,12 +311,16 @@ function wire(): void {
     if (e.code === 'Escape') { e.preventDefault(); openSettings(); return }
     if (e.code in MOVES) held.add(e.code)
     else if (e.code === 'Space') { if (!e.repeat) jump = true }
-    else if (e.code in KEYS) { if (!e.repeat) queued = KEYS[e.code]! }
+    else if (e.code in KEYS) {
+      if (!e.repeat) queued = KEYS[e.code]!
+      if (KEYS[e.code] === 3) hold = true
+    }
     else return
     e.preventDefault()
   })
-  addEventListener('keyup', e => held.delete(e.code))
-  addEventListener('blur', () => held.clear())
+  addEventListener('keyup', e => { held.delete(e.code); if (KEYS[e.code] === 3) hold = false })
+  addEventListener('blur', () => { held.clear(); hold = false })
+  for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => { hold = false })
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
   $('stage').addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'menu') setZoom(settings.zoom * Math.exp(-e.deltaY * 0.0012)) }, { passive: false })
   addEventListener('resize', () => view.resize(innerWidth, innerHeight))

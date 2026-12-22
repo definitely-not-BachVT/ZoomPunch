@@ -1,6 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { COLS, ROWS, tileAt, type Slot } from './data.ts'
-import { landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { isChanneling, landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
@@ -40,7 +40,11 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
       mx = Math.cos(a)
       mz = Math.sin(a)
     }
-    if (--think > 0) return { mx, mz, press: null, jump: tap }
+    // Vận chiêu: giữ tới khi đủ mạnh, đối thủ sắp thoát ra hoặc sắp đánh trúng mình
+    const far = Math.hypot(o.x - f.x, o.z - f.z)
+    const t = isChanneling(f) ? f.act!.t : 0
+    const hold = !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
+    if (--think > 0) return { mx, mz, press: null, jump: tap, hold }
     think = 6 + Math.floor(random() * 9)
 
     press = null
@@ -54,7 +58,7 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
       mz = Math.sin(a)
       press = slot
     }
-    return { mx, mz, press, jump: tap }
+    return { mx, mz, press, jump: tap, hold }
   }
 }
 
@@ -95,7 +99,7 @@ function choose(f: Fighter, o: Seen, random: () => number): Slot | null {
 
   const ult = skillOf(f, 3)
   if (ready(3) && random() < 0.35) {
-    if (ult.kind === 'channel' && d < 1.8) return 3
+    if (ult.kind === 'channel' && d < 2.6) return 3
     if (ult.kind === 'leap' && d < 5) return 3
     if (ult.kind === 'wave' && d < 7 && lined(3)) return 3
   }

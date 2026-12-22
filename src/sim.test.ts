@@ -30,7 +30,7 @@ test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng đ�
 })
 
 test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
-  for (const [id, expected] of [['bong', 10.3], ['loxo', 6.4], ['ta', 2.1]] as const) {
+  for (const [id, expected] of [['bong', 8.1], ['loxo', 6.4], ['ta', 2.1]] as const) {
     const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
     f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
     f.kx = 7 / c.m; f.launched = true
@@ -194,51 +194,87 @@ test('combo: kỹ năng trúng khi còn đang văng mạnh thêm 20% mỗi đòn
   assert.equal(punch()[0], 1)
 })
 
-/** Bông bắt đầu vận Bão bông, đối thủ ở sát. */
-function storm(foe: CharId, channelled = 0.5): State {
+const HOLD: Input = { ...IDLE, hold: true }
+/** Bông bắt đầu vận Mắt Bão, vẫn giữ phím, đối thủ ở sát. */
+function storm(foe: CharId, channelled = 2.2): State {
   const s = duel('bong', foe)
   step(s, [press(3), IDLE])
-  run(s, 0.6 + channelled); assert.ok(isChanneling(s.f[0]))
-  s.f[0].unstoppable = 0 // Bão bông vốn miễn ngăn cản; tắt đi để thử luật ép tung sớm
+  run(s, 0.8 + channelled, HOLD); assert.ok(isChanneling(s.f[0]))
   s.f[1].x = s.f[0].x + 1; s.f[1].z = s.f[0].z
   return s
 }
 
-test('đánh thường không ngắt Bão bông', () => {
+test('đánh thường không ngắt Mắt Bão', () => {
   const s = storm('ta')
   s.f[1].fx = -1; s.f[0].y = 0.3; s.f[0].vy = 0; s.f[1].y = 0; s.f[1].vy = 0.1
-  const e = [press(0)].flatMap(p => { step(s, [IDLE, p]); return s.events }).concat(run(s, 0.5))
+  const e = [press(0)].flatMap(p => { step(s, [HOLD, p]); return s.events }).concat(run(s, 0.5, HOLD))
   assert.ok(e.some(v => v.type === 'cast')); assert.ok(!e.some(v => v.type === 'forced')); assert.ok(isChanneling(s.f[0]))
 })
 
-test('kỹ năng đẩy ép Bão bông bung ngay, đúng một lần, rồi Bông mới văng', () => {
-  const s = storm('loxo', 1)
+test('Mắt Bão: sau 2 giây đầu, kỹ năng đẩy ép bung ngay một lần, rồi Bông mới văng', () => {
+  const s = storm('loxo', 2.5)
   s.f[1].fx = -1
-  step(s, [IDLE, press(1)]); const e = [...s.events, ...run(s, 3)]
+  step(s, [HOLD, press(1)]); const e = [...s.events, ...run(s, 3, HOLD)]
   assert.equal(e.filter(v => v.type === 'forced').length, 1)
   assert.equal(e.filter(v => v.type === 'strike' && v.who === 0 && v.slot === 3).length, 1)
-  const ult = CHARACTERS.bong.skills[3].power
   const blast = e.find(v => v.type === 'hit' && v.who === 1)
-  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > ult * 0.7 && blast.speed < ult * 0.85, 'vận khoảng 1/2 thì mạnh khoảng 75%')
+  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > 14 * 0.45 && blast.speed < 14 * 0.72, `${blast.speed}`)
   assert.ok(e.some(v => v.type === 'hit' && v.who === 0))
 })
 
-test('Bão bông: suốt lúc hút không bị đẩy, không bị bung sớm; lúc gồng thì vẫn bị đẩy', () => {
+test('Mắt Bão: 2 giây đầu không bị đẩy; lúc hít hơi thì vẫn bị đẩy', () => {
   const s = duel('bong', 'loxo')
   s.f[1].fx = -1
   step(s, [press(3), press(1)])
-  assert.ok(run(s, 0.5).some(e => e.type === 'hit' && e.who === 0))
-  const c = duel('bong', 'loxo')
-  step(c, [press(3), IDLE]); run(c, 0.7)
-  c.f[1].x = c.f[0].x + 1; c.f[1].z = c.f[0].z; c.f[1].fx = -1
-  step(c, [IDLE, press(1)]); const e = [...c.events, ...run(c, 0.5)]
+  assert.ok(run(s, 0.6, HOLD).some(e => e.type === 'hit' && e.who === 0))
+  const c = storm('loxo', 0.5)
+  c.f[1].fx = -1
+  step(c, [HOLD, press(1)]); const e = [...c.events, ...run(c, 0.5, HOLD)]
   assert.ok(e.some(v => v.type === 'resist' && v.who === 0)); assert.ok(!e.some(v => v.type === 'forced')); assert.ok(isChanneling(c.f[0]))
+})
+
+/** Vận chừng này giây rồi thả, đối thủ đứng cách chừng này ô. */
+function burst(seconds: number, gap: number): number {
+  const s = duel('bong', 'loxo')
+  step(s, [press(3), IDLE])
+  for (let t = 0; t < 8; t += DT) {
+    s.f[1].x = s.f[0].x + gap; s.f[1].z = s.f[0].z
+    step(s, [t < 0.8 + seconds ? HOLD : IDLE, IDLE])
+    const e = s.events.find(e => e.type === 'hit')
+    if (e?.type === 'hit') return e.speed
+  }
+  return 0
+}
+
+test('Mắt Bão: thả ra là bung; vận càng lâu và đứng càng gần thì càng mạnh; quá 5 giây tự bung', () => {
+  assert.ok(burst(0, 0.5) > 2 && burst(0, 0.5) < burst(2, 0.5)); assert.ok(burst(2, 0.5) < burst(4, 0.5))
+  assert.ok(burst(4, 3.5) < burst(4, 2) && burst(4, 2) < burst(4, 0.5))
+  near(burst(9, 0.01), 14, 0.2); near(burst(9, 3.99), 14 * 0.3, 0.2)
+  const s = duel('bong', 'ta', 8)
+  step(s, [press(3), IDLE]); run(s, 0.8 + 5.2, HOLD); assert.equal(s.f[0].act, null)
+})
+
+test('Mắt Bão: càng gần tâm hút càng mạnh, ngoài 4 ô thì không hút; Bông đi chậm còn 70%', () => {
+  const pulled = (gap: number) => {
+    const s = storm('loxo', 0.2)
+    s.f[1].x = s.f[0].x + gap
+    const { x } = s.f[1]; step(s, [HOLD, IDLE]); return x - s.f[1].x
+  }
+  assert.ok(pulled(1) > pulled(2) && pulled(2) > pulled(3.8)); near(pulled(4), 1.5 * DT, 0.002); assert.equal(pulled(4.2), 0)
+  const s = storm('ta', 0.2), { z } = s.f[0]
+  run(s, 0.2, { ...HOLD, mz: 1 }); near(s.f[0].z - z, CHARACTERS.bong.speed * 0.7 * 0.2, 0.01)
+})
+
+test('Đại bác không khí: trúng tới 5 ô, Bông giật lùi nửa ô', () => {
+  const s = duel('bong', 'ta', 4.8), { x } = s.f[0]
+  step(s, [press(1), IDLE])
+  assert.ok(run(s, 0.8).some(e => e.type === 'hit' && e.who === 1)); near(x - s.f[0].x, 0.5, 0.05)
 })
 
 test('Không thể ngăn cản thì vận tiếp và không bị đẩy', () => {
   const s = storm('loxo')
   s.f[0].unstoppable = 5; s.f[1].fx = -1
-  step(s, [IDLE, press(1)]); const e = run(s, 0.4)
+  step(s, [HOLD, press(1)]); const e = run(s, 0.4, HOLD)
   assert.ok(e.some(v => v.type === 'resist')); assert.ok(isChanneling(s.f[0])); assert.equal(s.f[0].kx, 0)
 })
 
