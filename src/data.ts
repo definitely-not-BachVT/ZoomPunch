@@ -75,9 +75,9 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 0.8, h: 1.6, g: 16, mu: 0.65, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
     skills: [
       { id: 'phuibong', name: 'Phủi bông', desc: 'Thò tay bông ra phủi.', kind: 'melee', interrupt: 'none', cd: 1 / 0.9, windup: 0.15, active: HIT, power: 0.4, angle: 0, range: 1.3 },
-      { id: 'daibac', name: 'Đại bác không khí', desc: 'Lôi khẩu đại bác to hơn cả người ra rồi khai hỏa: cột khí thẳng 5 ô. Bông bị giật lùi nửa ô.', kind: 'line', interrupt: 'force', cd: 4, windup: 0.45, active: 0.15, power: 3.2, angle: 10, range: 5, half: 0.9, recoil: 0.5 },
-      { id: 'luotmay', name: 'Lướt không khí', desc: 'Bẹp người lấy đà rồi trượt 3,5 ô, hất người trên đường lướt sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.35, power: 2.6, angle: 20, range: 3.5, half: 0.75, sideways: true },
-      { id: 'matbao', name: 'Mắt Bão', desc: 'Giữ phím để hút đối thủ trong 4 ô, thả ra là bung. Giữ càng lâu (tối đa 5 giây) và đối thủ càng gần thì đẩy càng mạnh. Chỉ 2 giây đầu là không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 14, windup: 0.8, active: 5, angle: 15, range: 4, rim: 0.3, speed: 1.5, core: 4.5, self: 'unstoppable', immune: 2, early: done => 0.25 + 0.75 * done },
+      { id: 'daibac', name: 'Đại bác không khí', desc: 'Lôi khẩu đại bác to hơn cả người ra rồi khai hỏa: cột khí thẳng 5 ô. Bông bị giật lùi nửa ô.', kind: 'line', interrupt: 'force', cd: 4, windup: 0.45, active: 0.15, power: 4.3, angle: 10, range: 5, half: 0.9, recoil: 0.5 },
+      { id: 'luotmay', name: 'Lướt không khí', desc: 'Bẹp người lấy đà rồi trượt 3,5 ô, hất người trên đường lướt sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.35, power: 3.5, angle: 20, range: 3.5, half: 0.75, sideways: true },
+      { id: 'matbao', name: 'Mắt Bão', desc: 'Giữ phím để hút đối thủ trong 4 ô, thả ra là bung. Giữ càng lâu (tối đa 5 giây) và đối thủ càng gần thì đẩy càng mạnh. Chỉ 2 giây đầu là không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 18.9, windup: 0.8, active: 5, angle: 15, range: 4, rim: 0.3, speed: 1.5, core: 4.5, self: 'unstoppable', immune: 2, early: done => 0.25 + 0.75 * done },
     ],
   },
   loxo: {
@@ -85,9 +85,9 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dwell: 0.07, dent: 0.12, dust: 2,
     skills: [
       { id: 'cungdau', name: 'Cụng đầu', desc: 'Gập lò xo rồi bật đầu tới.', kind: 'melee', interrupt: 'none', cd: 1 / 0.75, windup: 0.2, active: HIT, power: 0.5, angle: 0, range: 1.3 },
-      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.3, active: 0.12, power: 2.4, angle: 0, range: 2, half: 0.75 },
-      { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.25, active: 0.12, power: 2.6, angle: 45, range: 1.4, target: 'airborne' },
-      { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 11, windup: 0.5, active: 0.35, angle: 20, range: 2, self: 'unstoppable' },
+      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.3, active: 0.12, power: 3.2, angle: 0, range: 2, half: 0.75 },
+      { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.25, active: 0.12, power: 3.5, angle: 45, range: 1.4, target: 'airborne' },
+      { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 14.9, windup: 0.5, active: 0.35, angle: 20, range: 2, self: 'unstoppable' },
     ],
   },
   ta: {
@@ -95,9 +95,9 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1.5, h: 0.6, g: 26, mu: 0.65, speed: 1.6, dwell: 0.16, dent: 0.4, dust: 3,
     skills: [
       { id: 'quaixich', name: 'Quai xích', desc: 'Vung quả tạ nhỏ bên hông.', kind: 'melee', interrupt: 'none', cd: 1 / 0.55, windup: 0.35, active: HIT, power: 0.6, angle: 0, range: 1.5 },
-      { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 1.8, angle: 0, range: 2, half: 0.75 },
-      { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 1.8, angle: 25, range: 1.7 },
-      { id: 'dongdat', name: 'Động đất', desc: 'Sóng rộng 3 ô chạy tới tận mép. Ai ở cao hơn 1 ô thì né được.', kind: 'wave', interrupt: 'force', cd: ULT_CD, power: 7, windup: 0.6, active: 0.1, angle: 15, range: 20, half: 1.5, duck: 1, speed: 9, self: 'heavy' },
+      { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.4, angle: 0, range: 2, half: 0.75 },
+      { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 2.4, angle: 25, range: 1.7 },
+      { id: 'dongdat', name: 'Động đất', desc: 'Sóng rộng 3 ô chạy tới tận mép. Ai ở cao hơn 1 ô thì né được.', kind: 'wave', interrupt: 'force', cd: ULT_CD, power: 9.5, windup: 0.6, active: 0.1, angle: 15, range: 20, half: 1.5, duck: 1, speed: 9, self: 'heavy' },
     ],
   },
 }

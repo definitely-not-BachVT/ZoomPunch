@@ -184,7 +184,7 @@ test('combo: kỹ năng trúng khi còn đang văng mạnh thêm 20% mỗi đòn
       s.f[0].x = 6; s.f[1].x = 7; s.f[1].z = s.f[0].z
       step(s, [IDLE, IDLE])
       const e = s.events.find(e => e.type === 'hit')
-      if (e?.type === 'hit') return [e.combo, e.speed / 2.4] as const
+      if (e?.type === 'hit') return [e.combo, e.speed / CHARACTERS.loxo.skills[1].power] as const
     }
   }
   s.f[1].launched = false
@@ -194,6 +194,7 @@ test('combo: kỹ năng trúng khi còn đang văng mạnh thêm 20% mỗi đòn
   assert.equal(punch()[0], 1)
 })
 
+const STORM = CHARACTERS.bong.skills[3].power
 const HOLD: Input = { ...IDLE, hold: true }
 /** Bông bắt đầu vận Mắt Bão, vẫn giữ phím, đối thủ ở sát. */
 function storm(foe: CharId, channelled = 2.2): State {
@@ -218,7 +219,7 @@ test('Mắt Bão: sau 2 giây đầu, kỹ năng đẩy ép bung ngay một lầ
   assert.equal(e.filter(v => v.type === 'forced').length, 1)
   assert.equal(e.filter(v => v.type === 'strike' && v.who === 0 && v.slot === 3).length, 1)
   const blast = e.find(v => v.type === 'hit' && v.who === 1)
-  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > 14 * 0.45 && blast.speed < 14 * 0.72, `${blast.speed}`)
+  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > STORM * 0.45 && blast.speed < STORM * 0.72, `${blast.speed}`)
   assert.ok(e.some(v => v.type === 'hit' && v.who === 0))
 })
 
@@ -249,7 +250,7 @@ function burst(seconds: number, gap: number): number {
 test('Mắt Bão: thả ra là bung; vận càng lâu và đứng càng gần thì càng mạnh; quá 5 giây tự bung', () => {
   assert.ok(burst(0, 0.5) > 2 && burst(0, 0.5) < burst(2, 0.5)); assert.ok(burst(2, 0.5) < burst(4, 0.5))
   assert.ok(burst(4, 3.5) < burst(4, 2) && burst(4, 2) < burst(4, 0.5))
-  near(burst(9, 0.01), 14, 0.2); near(burst(9, 3.99), 14 * 0.3, 0.2)
+  near(burst(9, 0.01), STORM, STORM * 0.02); near(burst(9, 3.99), STORM * 0.3, STORM * 0.02)
   const s = duel('bong', 'ta', 8)
   step(s, [press(3), IDLE]); run(s, 0.8 + 5.2, HOLD); assert.equal(s.f[0].act, null)
 })
