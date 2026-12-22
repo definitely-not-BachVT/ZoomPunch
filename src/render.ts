@@ -7,7 +7,9 @@ import { isChanneling, skillOf, type Fighter, type SimEvent, type State } from '
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
 /** Khung hình SVG của nhân vật: chân ở gốc, 88 đơn vị là một ô. */
-const ART = { x: -180, y: -240, w: 430, h: 300, tile: 88 }
+const ART = { x: -130, y: -190, w: 260, h: 210, tile: 88 }
+/** Vũ khí: gốc ở giữa người, chĩa về +x. */
+const ARM_ART = { x: -160, y: -60, w: 410, h: 120, tile: 88 }
 const DUST_ART = { x: -180, y: -90, w: 360, h: 130, tile: 110 }
 export const ZOOM = { min: 0.4, max: 2.5 }
 
@@ -15,7 +17,8 @@ const urls = import.meta.glob<string>('./assets/*.svg', { eager: true, query: '?
 export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
-type Actor = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; since: number; flip: number; trail: number; trailColor: string }
+type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string }
 
 const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
 /**
@@ -27,6 +30,16 @@ const FEEL: Record<CharId, { squash: number; stretch: number; time: number; sway
   loxo: { squash: 0.42, stretch: 0.3, time: 0.22, sway: 0, jolt: 0 },
   ta: { squash: 0.03, stretch: 0, time: 0.1, sway: 0, jolt: 0.22 },
 }
+
+/** Dáng thân và vũ khí của từng chiêu J, K, L, I. Thân có 5 góc, vũ khí xoay theo hướng đánh. */
+const POSES: Record<CharId, { mid: number; moves: [body: string, arm: string | null][] }> = {
+  bong: { mid: 46, moves: [['idle', 'puff'], ['blow', 'horn'], ['idle', 'lines'], ['blow', 'bighorn']] },
+  loxo: { mid: 68, moves: [['butt', 'lines'], ['idle', 'glove'], ['tall', null], ['tall', 'lines']] },
+  ta: { mid: 48, moves: [['noball', 'ball'], ['charge', 'lines'], ['nohammer', 'hammer'], ['noball', 'bigball']] },
+}
+
+/** Góc vẽ gần nhất: 0 mặt trước (nhìn xuống), 2 nhìn ngang, 4 sau lưng. Hướng trái thì lật gương. */
+const viewOf = (dx: number, dz: number) => Math.round(Math.atan2(Math.abs(dx), dz) / (Math.PI / 4))
 
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
@@ -48,6 +61,7 @@ export class View {
   private readonly fx: Fx[] = []
   private readonly live = new THREE.Group()
   private readonly plane: THREE.BufferGeometry
+  private readonly armPlane: THREE.BufferGeometry
   private readonly dustPlane: THREE.BufferGeometry
   private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
   private readonly look = { x: COLS / 2, z: ROWS / 2, zoom: 1 }
@@ -60,6 +74,7 @@ export class View {
     this.floor = new Floor(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const art = (a: typeof ART) => new THREE.PlaneGeometry(a.w / a.tile, a.h / a.tile).translate((a.x + a.w / 2) / a.tile, -(a.y + a.h / 2) / a.tile, 0)
     this.plane = art(ART)
+    this.armPlane = art(ARM_ART)
     this.dustPlane = art(DUST_ART)
 
     const under = this.flat(this.disc, '#9fd0d5', 0, 1)
@@ -84,7 +99,7 @@ export class View {
       const image = new Image()
       image.src = url
       await image.decode()
-      const texture = new THREE.CanvasTexture(rasterize(image, path.includes('dust') ? 512 : 1024))
+      const texture = new THREE.CanvasTexture(rasterize(image, path.includes('arm-') ? 1024 : 512))
       texture.colorSpace = THREE.SRGBColorSpace
       texture.anisotropy = 4
       view.renderer.initTexture(texture)
@@ -103,7 +118,7 @@ export class View {
     }
     const group = new THREE.Group()
     // Lớp dưới nằm trên sàn; lớp trên mờ hơn, để vẫn thấy khi mũi tên khuất sau thân nhân vật
-    for (const [order, opacity] of [[9, 1], [70, 0.6]] as const) group.add(this.flat(layer(1.35), '#2b2a33', order, opacity), this.flat(layer(1), color, order + 0.1, opacity))
+    for (const [order, opacity] of [[9, 1], [70, 0.75]] as const) group.add(this.flat(layer(1.65), '#ffffff', order - 0.1, opacity), this.flat(layer(1.35), '#2b2a33', order, opacity), this.flat(layer(1), color, order + 0.1, opacity))
     this.scene.add(group)
     return group
   }
@@ -115,10 +130,12 @@ export class View {
   }
 
   private actor(): Actor {
-    const mesh = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ ...overlay, side: THREE.DoubleSide }))
+    const sprite = (g: THREE.BufferGeometry): Sprite => new THREE.Mesh(g, new THREE.MeshBasicMaterial({ ...overlay, side: THREE.DoubleSide }))
+    const mesh = sprite(this.plane)
+    const arm = sprite(this.armPlane)
     const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
-    this.scene.add(mesh, shadow)
-    return { mesh, shadow, pose: null, poseLeft: 0, since: 9, flip: 1, trail: 0, trailColor: '#f5b82e' }
+    this.scene.add(mesh, arm, shadow)
+    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e' }
   }
 
   reset(): void {
@@ -156,6 +173,7 @@ export class View {
     } else if (e.type === 'strike') {
       const skill = skillOf(f, e.slot)
       a.pose = e.slot
+      a.dir = [e.dx, e.dz]
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0)
       if (skill.kind === 'line') this.gust(e, skill.range, c.id === 'bong')
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
@@ -184,7 +202,7 @@ export class View {
       const dz = f.act?.dz ?? f.fz
       const far = Math.max(1, 0.8 / this.look.zoom) // nhìn xa thì phóng to để còn thấy
       const size = far * (f.act?.phase === 'windup' ? 1.45 : 1)
-      const r = 0.88 + 0.25 * (size - 1)
+      const r = 0.88 + 0.25 * (size - 1) + (dz < 0 ? dz * dz : 0) // chỉ lên thì đẩy ra xa, kẻo khuất sau người
       g.position.set(at[i]!.x + dx * r, 0, at[i]!.z + dz * r)
       g.rotation.y = Math.atan2(-dz, dx)
       g.scale.setScalar(size)
@@ -234,22 +252,39 @@ export class View {
     const up = Math.max(0, 1 - (a.since - c.dwell) / feel.time)
     const act = f.act
     const active = act?.phase === 'active' && skillOf(f, act.slot).kind !== 'landing'
-    const pose = active ? act.slot : a.poseLeft > 0 ? a.pose : f.launched ? 'hurt' : 'idle'
-    a.mesh.material.map = this.textures.get(`${f.char}-${pose}`)!
-    const dx = act ? act.dx : f.fx
-    if (!f.launched && Math.abs(dx) > 0.15) a.flip = Math.sign(dx)
+    const slot = active ? act.slot : a.poseLeft > 0 ? a.pose : null
+    const [body, arm] = slot === null ? [f.launched ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
+    const [dx, dz] = act ? [act.dx, act.dz] : slot !== null ? a.dir : [f.fx, f.fz]
+    const view = viewOf(dx, dz)
+    const flip = dx < 0 ? -1 : 1
+    a.mesh.material.map = this.textures.get(`${f.char}-${body}-${view}`)!
     const wind = act?.phase === 'windup' ? 0.1 : 0 // rùn người trước khi ra đòn
     // Dương là bẹp, âm là dài người
     const q = (feel.squash * low - (f.rest > 0 ? 0 : feel.stretch * up * Math.min(1, p.y * 4))) * (this.reduced ? 0.4 : 1) + wind
-    a.mesh.scale.set(a.flip * (1 + q * 0.7), 1 - q, 1)
+    a.mesh.scale.set(flip * (1 + q * 0.7), 1 - q, 1)
     a.mesh.position.set(p.x, p.y - this.depth(c.dent) * low, p.z)
     a.mesh.quaternion.copy(this.camera.quaternion)
     // Càng gần đỉnh càng lắc, như cục bông trôi trong gió
     if (feel.sway && !this.reduced && !f.falling) a.mesh.rotateZ(Math.sin(a.since * 9) * feel.sway * Math.min(1, p.y / c.h))
-    if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * a.flip)
+    if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * flip)
     // Rơi phía sau hoặc hai bên thì bị sàn che
     a.mesh.renderOrder = f.falling && p.z < ROWS ? 0.5 : 20 + p.z * 2 + i * 0.1
     a.mesh.visible = p.y > -14
+    a.arm.visible = arm !== null && a.mesh.visible
+    if (arm) {
+      a.arm.material.map = this.textures.get(`arm-${arm}`)!
+      // Hướng trên màn hình: sàn nghiêng nên chiều sâu ngắn lại. Siêu nảy giáng thẳng xuống.
+      const down = f.char === 'loxo' && slot === 3
+      const sx = down ? 0 : dx
+      const sy = down ? -1 : -dz * Math.sin(PITCH)
+      const lift = view > 2 ? sy * { bong: 30, loxo: 0, ta: 40 }[f.char] : 0 // đánh lên thì vũ khí phải ló ra khỏi thân
+      a.arm.quaternion.copy(this.camera.quaternion)
+      a.arm.position.copy(a.mesh.position)
+      a.arm.translateY(((POSES[f.char].mid + lift) / ART.tile) * (1 - q))
+      a.arm.rotateZ(Math.atan2(sy, sx))
+      a.arm.scale.set(Math.hypot(sx, sy), flip, 1)
+      a.arm.renderOrder = a.mesh.renderOrder + (view > 2 ? -0.05 : 0.05)
+    }
     a.shadow.visible = !f.falling
     const r = 0.38 * (1 - 0.12 * Math.min(2, p.y))
     a.shadow.position.set(p.x, 0, p.z)
