@@ -257,13 +257,17 @@ export class View {
     const up = Math.max(0, 1 - (a.since - c.dwell) / feel.time)
     const act = f.act
     const active = act?.phase === 'active' && skillOf(f, act.slot).kind !== 'landing'
-    const slot = active ? act.slot : a.poseLeft > 0 ? a.pose : null
+    // Lúc diễn: rút vũ khí ra trước, to dần và rung, rồi mới ra đòn
+    const windup = act?.phase === 'windup'
+    const k = windup ? Math.min(1, act.t / skillOf(f, act.slot).windup) : 0
+    const drawn = windup && !['lines', null].includes(POSES[f.char].moves[act.slot]![1])
+    const slot = active || drawn ? act!.slot : a.poseLeft > 0 && !windup ? a.pose : null
     const [body, arm] = slot === null ? [f.launched ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
     const [dx, dz] = act ? [act.dx, act.dz] : slot !== null ? a.dir : [f.fx, f.fz]
     const view = viewOf(dx, dz)
     const flip = dx < 0 ? -1 : 1
     a.mesh.material.map = this.textures.get(`${f.char}-${body}-${view}`)!
-    const wind = act?.phase === 'windup' ? 0.1 : 0 // rùn người trước khi ra đòn
+    const wind = windup ? (act.slot === 0 ? 0.1 : drawn ? 0.12 * k : 0.3 * k) : 0 // lấy đà
     // Dương là bẹp, âm là dài người
     const q = (feel.squash * low - (f.rest > 0 ? 0 : feel.stretch * up * Math.min(1, p.y * 4))) * (this.reduced ? 0.4 : 1) + wind
     a.mesh.scale.set(flip * (1 + q * 0.7), 1 - q, 1)
@@ -287,7 +291,8 @@ export class View {
       a.arm.position.copy(a.mesh.position)
       a.arm.translateY(((POSES[f.char].mid + lift) / ART.tile) * (1 - q))
       a.arm.rotateZ(Math.atan2(sy, sx))
-      a.arm.scale.set(Math.hypot(sx, sy), flip, 1)
+      const grow = windup ? (0.3 + 0.35 * Math.sqrt(k)) * (1 + (this.reduced ? 0 : 0.06 * k * Math.sin(act.t * 90))) : 1
+      a.arm.scale.set(Math.hypot(sx, sy) * grow, flip * (windup ? Math.min(1, grow * 1.35) : 1), 1)
       a.arm.renderOrder = a.mesh.renderOrder + (view > 2 ? -0.05 : 0.05)
     }
     a.shadow.visible = !f.falling
@@ -306,32 +311,42 @@ export class View {
     }
   }
 
-  /** Báo trước Ult và vùng đang hút. */
+  /** Vùng sắp trúng hiện trên sàn lúc diễn và đầy dần tới khi ra đòn: của bạn màu xanh dương, của máy màu đỏ. */
   private telegraphs(s: State, at: { x: number; y: number; z: number }[]): void {
     ;([0, 1] as const).forEach(i => {
       const f = s.f[i]
-      if (!f.act || f.act.slot !== 3) return
-      const skill = skillOf(f, 3)
-      const p = at[i]!
-      const pulse = 0.22 + 0.12 * Math.sin(s.t * 18)
-      if (skill.kind === 'wave') {
-        const strip = this.flat(new THREE.PlaneGeometry(skill.range, skill.half! * 2).rotateX(-Math.PI / 2).translate(skill.range / 2, 0, 0), '#cf3527', 5, pulse)
-        strip.position.set(p.x, 0, p.z)
-        strip.rotation.y = Math.atan2(-f.act.dz, f.act.dx)
-        this.live.add(strip)
+      const act = f.act
+      if (!act) return
+      const skill = skillOf(f, act.slot)
+      const channel = isChanneling(f)
+      const waiting = skill.kind === 'landing' || skill.kind === 'leap' // đã xong phần diễn nhưng chưa nện xuống
+      if (act.phase === 'active' && !channel && !waiting) return
+      const color = i === 0 ? '#2f8fe0' : '#cf3527'
+      const k = act.phase === 'windup' ? Math.min(1, act.t / skill.windup) : 1
+      const p = skill.kind === 'leap' ? { x: act.tx, z: act.tz } : at[i]!
+      const put = (g: THREE.BufferGeometry, tint: string, order: number, opacity: number, size: number) => {
+        const m = this.flat(g, tint, order, opacity)
+        m.position.set(p.x, 0, p.z)
+        m.rotation.y = Math.atan2(-act.dz, act.dx)
+        m.scale.set(size, 1, size)
+        this.live.add(m)
+      }
+      if (skill.half !== undefined) {
+        const long = skill.range + (skill.kind === 'dash' ? skill.half : 0)
+        const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
+        put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
+        put(strip(long, 0), color, 5, 0.3, 1)
+        put(strip(long * k, 0), color, 5.1, 0.4, 1)
         return
       }
-      const [x, z] = skill.kind === 'leap' ? [f.act.tx, f.act.tz] : [p.x, p.z]
-      const area = this.flat(this.disc, skill.kind === 'leap' ? '#cf3527' : '#ffffff', 5, pulse)
-      area.position.set(x, 0, z)
-      area.scale.set(skill.range, 1, skill.range)
-      this.live.add(area)
-      const pull = isChanneling(f) ? 1 - ((s.t * 1.4) % 1) : 1
-      for (const [k, w] of [[pull, 0.12], [(pull + 0.5) % 1, 0.12]] as const) {
-        const ring = this.flat(new THREE.RingGeometry(skill.range * k, skill.range * k + w, 48).rotateX(-Math.PI / 2), skill.kind === 'leap' ? '#cf3527' : '#ffffff', 5, 0.9)
-        ring.position.set(x, 0, z)
-        if (skill.kind === 'channel' || k === 1) this.live.add(ring)
-      }
+      const [from, angle] = skill.kind === 'melee' ? [-Math.PI / 3, (Math.PI * 2) / 3] : [0, Math.PI * 2]
+      const area = (r: number) => new THREE.CircleGeometry(r, 40, from, angle).rotateX(-Math.PI / 2)
+      const r = skill.range
+      put(area(r + 0.07), '#ffffff', 4.8, 0.7, 1)
+      put(area(r), color, 5, 0.3, 1)
+      if (!channel) { put(area(r), color, 5.1, 0.4, k); return }
+      const pull = 1 - ((s.t * 1.4) % 1)
+      for (const q of [pull, (pull + 0.5) % 1]) put(new THREE.RingGeometry(r * q, r * q + 0.12, 48).rotateX(-Math.PI / 2), color, 5.2, 0.9, 1)
     })
   }
 

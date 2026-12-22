@@ -112,6 +112,7 @@ function onEvent(e: SimEvent): void {
     else sound.skill()
   } else if (e.type === 'hit') {
     if (audible) sound.hit(e.speed)
+    if (e.combo > 1 && audible) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible) pop('Không đẩy được!', f.x, 2.4, f.z)
   else if (e.type === 'forced' && audible) pop('Bung sớm!', f.x, 2.4, f.z)
@@ -227,7 +228,7 @@ function updateHud(): void {
   })
   effectViews.forEach((v, i) => {
     const f = state.f[i]!
-    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.airborne && 'trenkhong'].filter(Boolean) as string[]
+    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.airborne && 'trenkhong', f.slow > 0 && 'cham'].filter(Boolean) as string[]
     const shown = on.join()
     if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span>${icon(n, 22)}</span>`).join('') }
   })

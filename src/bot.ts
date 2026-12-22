@@ -25,6 +25,7 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
   let mx = 0
   let mz = 0
   let press: Slot | null = null
+  let miss = 0 // ngắm lệch chừng này radian
   let jump = false // cú đáp tới có canh nhịp không
 
   return s => {
@@ -34,15 +35,21 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
     const o = memory.length > DELAY ? memory.shift()! : memory[0]!
     if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
+    if (f.act?.phase === 'windup') { // đang diễn thì vẫn ngắm theo đối thủ
+      const a = Math.atan2(o.z - f.z, o.x - f.x) + miss
+      mx = Math.cos(a)
+      mz = Math.sin(a)
+    }
     if (--think > 0) return { mx, mz, press: null, jump: tap }
     think = 6 + Math.floor(random() * 9)
 
     press = null
-    ;[mx, mz] = steer(f, o, random)
+    if (f.act?.phase !== 'windup') [mx, mz] = steer(f, o, random)
     const slot = choose(f, o, random)
     if (slot !== null) {
       // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút. Luật làm tròn về 8 hướng như người chơi.
-      const a = Math.atan2(o.z - f.z, o.x - f.x) + (random() - 0.5) * 0.4
+      miss = (random() - 0.5) * 0.4
+      const a = Math.atan2(o.z - f.z, o.x - f.x) + miss
       mx = Math.cos(a)
       mz = Math.sin(a)
       press = slot

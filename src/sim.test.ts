@@ -133,13 +133,15 @@ test('nhả hai phím chéo lệch nhau một chút vẫn giữ hướng chéo; 
   run(s, 0.1, { mx: 1, mz: 0, press: null }); assert.deepEqual([f.fx, f.fz], [1, 0])
 })
 
-test('chiêu bay đúng hướng đang nhìn, không tự chỉnh vào đối thủ; hướng khóa khi bắt đầu gồng', () => {
+test('chiêu bay đúng hướng đang nhìn, không tự chỉnh vào đối thủ; xoay được lúc diễn, khóa 0,1 giây trước khi ra đòn', () => {
   const s = duel('loxo', 'bong', 1.4)
   s.f[1].z = 5.6
   step(s, [press(1, 1, 0), IDLE])
   assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [1, 0])
-  run(s, 0.1, { mx: 0, mz: -1, press: null })
-  assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [1, 0])
+  const up = { mx: 0, mz: -1, press: null }
+  run(s, 0.1, up); assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [0, -1])
+  run(s, 0.1); run(s, 0.05, { mx: 1, mz: 0, press: null })
+  assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [0, -1]); assert.equal(s.f[0].act!.phase, 'windup')
 })
 
 test('một lần gõ một đòn; gõ liên tục không đánh nhanh hơn nhịp', () => {
@@ -152,15 +154,44 @@ test('một lần gõ một đòn; gõ liên tục không đánh nhanh hơn nh�
   }
 })
 
-test('đánh thường: đẩy nhẹ, không mất điều khiển, chỉ trúng khi lệch dưới 1 ô cao', () => {
+test('đánh thường: đẩy nhẹ, không mất điều khiển, làm chậm 30% trong 0,5 giây', () => {
   const s = duel('ta', 'bong')
   step(s, [press(0), IDLE])
-  s.f[1].y = 0.5; s.f[1].vy = 0
-  const hits = run(s, 0.5).filter(e => e.type === 'hit')
-  assert.equal(hits.length, 1); assert.equal(s.f[1].launched, false); assert.ok(s.f[1].kx > 0)
-  const high = duel('ta', 'bong')
-  step(high, [press(0), IDLE])
-  for (let n = 0; n < 40; n++) { high.f[1].y = 1.6; high.f[1].vy = 0; high.f[0].y = 0; high.f[0].vy = 0.1; step(high, [IDLE, IDLE]); assert.ok(!high.events.some(e => e.type === 'hit')) }
+  const hits = run(s, 0.45).filter(e => e.type === 'hit')
+  assert.equal(hits.length, 1); assert.equal(s.f[1].launched, false); assert.ok(s.f[1].kx > 0); assert.ok(s.f[1].slow > 0)
+  const { z } = s.f[1]
+  run(s, 6 * DT, IDLE, { mx: 0, mz: 1, press: null }); near(s.f[1].z - z, CHARACTERS.bong.speed * 0.7 * 6 * DT, 1e-6)
+  run(s, 0.5); assert.equal(s.f[1].slow, 0)
+})
+
+test('không xét độ cao: đứng trong vùng là trúng, dù đang ở cao hay thấp', () => {
+  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) {
+    if (id === 'ta' && slot === 3) continue // sóng có luật riêng
+    const s = duel(id, 'bong', 0.7)
+    step(s, [press(slot), IDLE])
+    let hit = false
+    for (let n = 0; n < 240 && !hit; n++) { s.f[1].x = s.f[0].x + 0.7; s.f[1].z = s.f[0].z; s.f[1].y = 5; s.f[1].vy = 0; step(s, [IDLE, IDLE]); hit = s.events.some(e => e.type === 'hit') }
+    assert.ok(hit, `${id} ${slot}`)
+  }
+})
+
+test('combo: kỹ năng trúng khi còn đang văng mạnh thêm 20% mỗi đòn, tối đa 2 lần; hết văng thì tính lại', () => {
+  const s = duel('loxo', 'loxo')
+  const punch = () => {
+    s.f[0].cds = [0, 0, 0, 0]; s.f[0].act = null; s.f[0].fx = 1; s.f[0].fz = 0
+    step(s, [press(1), IDLE])
+    for (;;) {
+      s.f[0].x = 6; s.f[1].x = 7; s.f[1].z = s.f[0].z
+      step(s, [IDLE, IDLE])
+      const e = s.events.find(e => e.type === 'hit')
+      if (e?.type === 'hit') return [e.combo, e.speed / 2.4] as const
+    }
+  }
+  s.f[1].launched = false
+  const got = [1, 2, 3, 4].map(() => { const g = punch(); s.f[1].kx = 9; return g }) // giữ cho còn văng
+  got.forEach(([n, k], i) => { assert.equal(n, i + 1); near(k, [1, 1.2, 1.4, 1.4][i]!, 1e-6) })
+  s.f[1].kx = 0; s.f[1].kz = 0; run(s, 2); assert.equal(s.f[1].launched, false)
+  assert.equal(punch()[0], 1)
 })
 
 /** Bông bắt đầu vận Bão bông, đối thủ ở sát. */

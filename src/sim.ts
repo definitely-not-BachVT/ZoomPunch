@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { BUFFER, CHARACTERS, COLS, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -53,6 +53,10 @@ export type Fighter = {
   buf: { slot: Slot; t: number } | null
   unstoppable: number
   heavy: number
+  /** Còn bị chậm bao lâu vì trúng đánh thường. */
+  slow: number
+  /** Số kỹ năng đã trúng liên tiếp trong lần văng này. */
+  combo: number
   airborne: boolean
 }
 
@@ -63,7 +67,7 @@ export type SimEvent =
   | { type: 'timed'; who: 0 | 1; x: number; z: number }
   | { type: 'cast'; who: 0 | 1; slot: Slot }
   | { type: 'strike'; who: 0 | 1; slot: Slot; x: number; z: number; dx: number; dz: number }
-  | { type: 'hit'; who: 0 | 1; by: 0 | 1; slot: Slot; speed: number; timed: boolean }
+  | { type: 'hit'; who: 0 | 1; by: 0 | 1; slot: Slot; speed: number; timed: boolean; combo: number }
   | { type: 'resist'; who: 0 | 1 }
   | { type: 'forced'; who: 0 | 1 }
   | { type: 'fall'; who: 0 | 1 }
@@ -98,7 +102,7 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
     char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
-    act: null, buf: null, unstoppable: 0, heavy: 0, airborne: false,
+    act: null, buf: null, unstoppable: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
   }
 }
 
@@ -127,6 +131,7 @@ function control(s: State, i: 0 | 1, input: Input): void {
   for (const k of [0, 1, 2, 3] as const) f.cds[k] = Math.max(0, f.cds[k] - DT)
   f.unstoppable = Math.max(0, f.unstoppable - DT)
   f.heavy = Math.max(0, f.heavy - DT)
+  f.slow = Math.max(0, f.slow - DT)
   if (f.buf && (f.buf.t -= DT) <= 0) f.buf = null
   if (input.press !== null) f.buf = { slot: input.press, t: BUFFER }
   if (f.falling) return
@@ -228,7 +233,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
     vz += (act.dz * skill!.range) / skill!.active
   } else if (!f.launched && !f.falling) {
     const len = Math.max(1, Math.hypot(input.mx, input.mz))
-    const v = (c.speed * (isChanneling(f) ? 0.4 : 1) * (f.boost ? TIMED.speed : 1)) / len
+    const v = (c.speed * (isChanneling(f) ? 0.4 : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1)) / len
     vx += input.mx * v
     vz += input.mz * v
   }
@@ -293,6 +298,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
   const skill = skillOf(f, act.slot)
   act.t += DT
   if (act.phase === 'windup') {
+    if (act.t <= skill.windup - AIM_LOCK) { act.dx = f.fx; act.dz = f.fz }
     if (act.t < skill.windup - 1e-9) return
     act.phase = 'active'
     act.t = 0
@@ -313,7 +319,6 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
   const along = x * act.dx + z * act.dz
   const across = Math.abs(x * act.dz - z * act.dx)
   const d = Math.hypot(x, z)
-  const level = Math.abs(o.y - f.y) <= skill.dy
   const push = (dx: number, dz: number) => {
     act.hit = true
     hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: 1, timed: act.timed })
@@ -323,13 +328,13 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
   switch (skill.kind) {
     case 'melee':
       // Hình quạt 120 độ; đứng chồng lên nhau thì hướng nào cũng trúng.
-      if (!act.hit && level && d <= skill.range && (d < 0.5 || along / d > 0.5)) push(act.dx, act.dz)
+      if (!act.hit && d <= skill.range && (d < 0.5 || along / d > 0.5)) push(act.dx, act.dz)
       break
     case 'line':
-      if (!act.hit && level && along > -0.3 && along <= skill.range && across <= skill.half!) push(act.dx, act.dz)
+      if (!act.hit && along > -0.3 && along <= skill.range && across <= skill.half!) push(act.dx, act.dz)
       break
     case 'dash':
-      if (!act.hit && level && d <= skill.half!) {
+      if (!act.hit && d <= skill.half!) {
         const side = x * -act.dz + z * act.dx >= -1e-9 ? 1 : -1 // trúng ngay tâm: luôn hất về cùng một bên
         if (skill.sideways) push(-act.dz * side, act.dx * side)
         else push(act.dx, act.dz)
@@ -381,7 +386,7 @@ function radial(s: State, i: 0 | 1, hits: Hit[], scale: number): void {
   const x = o.x - f.x
   const z = o.z - f.z
   const d = Math.hypot(x, z)
-  if (d > skill.range || Math.abs(o.y - f.y) > skill.dy) return
+  if (d > skill.range) return
   const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
   const rim = Math.max(0, d / skill.range - 0.5) * 2
   hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: scale * (1 - (1 - RIM) * rim), timed: act.timed })
@@ -398,7 +403,7 @@ function runWaves(s: State, hits: Hit[]): void {
     const along = x * w.dx + z * w.dz
     const across = Math.abs(x * w.dz - z * w.dx)
     // Đầu sóng dày 0,3 ô về phía sau
-    if (!w.hit && !o.falling && o.y <= skill.dy && across <= skill.half! && along > from - 0.3 && along <= w.dist) {
+    if (!w.hit && !o.falling && o.y <= skill.duck! && across <= skill.half! && along > from - 0.3 && along <= w.dist) {
       w.hit = true
       hits.push({ by: w.owner, to: other(w.owner), slot: 3, skill, dx: w.dx, dz: w.dz, scale: 1, timed: w.timed })
     }
@@ -429,18 +434,21 @@ function resolve(s: State, hits: Hit[]): void {
     if (immune[h.to]) { s.events.push({ type: 'resist', who: h.to }); continue }
     const basic = h.skill.interrupt === 'none'
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
-    const v = (h.skill.power * h.scale * (h.timed ? TIMED.power : 1)) / massOf(f)
+    if (!basic) f.combo = f.launched ? f.combo + 1 : 1
+    const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
+    const v = (h.skill.power * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
-    if (!basic) {
+    if (basic) f.slow = SLOW.time
+    else {
       f.rest = 0 // trúng kỹ năng thì bật khỏi bạt ngay
       f.boost = false
       f.vy += v * Math.sin(a)
       f.launched = true
       if (h.skill.target === 'airborne') f.airborne = true
     }
-    s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v, timed: h.timed })
+    s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v, timed: h.timed, combo: basic ? 0 : f.combo })
   }
 }
 

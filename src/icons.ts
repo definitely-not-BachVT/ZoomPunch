@@ -11,6 +11,7 @@ export const ICONS: Record<string, string> = {
   "dongdat": "<path d=\"M2 9h5l2.5 4l3-6l3 8l2-6h4.5M3 17.5q3-2.5 6 0t6 0t6 0M6 21.5q2-1.5 4 0t4 0t4 0\"/>",
   "khongthengan": "<path d=\"M12 2.5L20 5.5V11Q20 18 12 21.5Q4 18 4 11V5.5ZM8 12h7.5M12.5 8.5L16 12l-3.5 3.5\"/>",
   "nang": "<path d=\"M9 8.5a3.5 3.5 0 1 1 6 0M6 8.5H18L20.5 20.5H3.5ZM12 12v5M9.5 15L12 17.5L14.5 15\"/>",
+  "cham": "<path d=\"M2.5 19H17Q21 19 21 14V9.5M21 9.5L19 6.5M21 9.5L23 7M5 19a6 6 0 1 1 11 0M8.5 17a2.7 2.7 0 1 1 3.5 .5\"/>",
   "trenkhong": "<path d=\"M12 14V3M7.5 7.5L12 3L16.5 7.5M4 18q2-2 4 0t4 0t4 0t4 0M7 22h10\"/>",
   "pause": "<path d=\"M8 5v14M16 5v14\"/>",
   "plus": "<path d=\"M12 5v14M5 12h14\"/>",
