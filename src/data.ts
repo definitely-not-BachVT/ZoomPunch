@@ -105,8 +105,8 @@ export const RECOVER = 1
 export const BUFFER = 0.12
 /** Nhả hai phím chéo lệch nhau dưới chừng này giây vẫn giữ hướng chéo. */
 export const DIAGONAL_GRACE = 0.08
-/** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần. */
-export const TIMED = { window: 0.1, h: 1.3, speed: 1.2 }
+/** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần, chiêu bấm trong lúc đó mạnh hơn power lần. */
+export const TIMED = { window: 0.1, h: 1.3, speed: 1.2, power: 1.25 }
 
 // . ô thường, i ô băng, r ô cao su
 export const ARENA = [

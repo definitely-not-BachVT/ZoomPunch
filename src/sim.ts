@@ -19,6 +19,8 @@ export type Act = {
   tx: number
   tz: number
   hit: boolean
+  /** Bấm trong cú nảy đúng nhịp: đẩy mạnh hơn. */
+  timed: boolean
 }
 
 export type Fighter = {
@@ -54,14 +56,14 @@ export type Fighter = {
   airborne: boolean
 }
 
-export type Wave = { owner: 0 | 1; x: number; z: number; dx: number; dz: number; dist: number; hit: boolean }
+export type Wave = { owner: 0 | 1; x: number; z: number; dx: number; dz: number; dist: number; hit: boolean; timed: boolean }
 
 export type SimEvent =
   | { type: 'land'; who: 0 | 1; x: number; z: number }
   | { type: 'timed'; who: 0 | 1; x: number; z: number }
   | { type: 'cast'; who: 0 | 1; slot: Slot }
   | { type: 'strike'; who: 0 | 1; slot: Slot; x: number; z: number; dx: number; dz: number }
-  | { type: 'hit'; who: 0 | 1; by: 0 | 1; slot: Slot; speed: number }
+  | { type: 'hit'; who: 0 | 1; by: 0 | 1; slot: Slot; speed: number; timed: boolean }
   | { type: 'resist'; who: 0 | 1 }
   | { type: 'forced'; who: 0 | 1 }
   | { type: 'fall'; who: 0 | 1 }
@@ -75,7 +77,7 @@ export type State = {
   winner: 0 | 1 | 'draw' | null
 }
 
-type Hit = { by: 0 | 1; to: 0 | 1; slot: Slot; skill: Skill; dx: number; dz: number; scale: number }
+type Hit = { by: 0 | 1; to: 0 | 1; slot: Slot; skill: Skill; dx: number; dz: number; scale: number; timed: boolean }
 
 export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].skills[slot]
 export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && skillOf(f, f.act.slot).kind === 'channel'
@@ -137,7 +139,7 @@ function control(s: State, i: 0 | 1, input: Input): void {
   f.buf = null
   f.cds[slot] = skill.cd
   const o = s.f[other(i)]
-  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(f, o), hit: false }
+  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(f, o), hit: false, timed: f.boost }
   if (skill.self === 'heavy') f.heavy = skill.windup + 1
   s.events.push({ type: 'cast', who: i, slot })
 }
@@ -301,7 +303,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
     if (skill.self === 'unstoppable') f.unstoppable = skill.active + DT
     if (skill.kind !== 'leap' && skill.kind !== 'channel') strike(s, i, act) // hai loại này tự báo lúc giáng, lúc bung
     if (skill.kind === 'wave') {
-      s.waves.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, dist: 0, hit: false })
+      s.waves.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, dist: 0, hit: false, timed: act.timed })
     }
   }
 
@@ -314,7 +316,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
   const level = Math.abs(o.y - f.y) <= skill.dy
   const push = (dx: number, dz: number) => {
     act.hit = true
-    hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: 1 })
+    hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: 1, timed: act.timed })
   }
   const done = act.t >= skill.active - 1e-9
 
@@ -382,7 +384,7 @@ function radial(s: State, i: 0 | 1, hits: Hit[], scale: number): void {
   if (d > skill.range || Math.abs(o.y - f.y) > skill.dy) return
   const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
   const rim = Math.max(0, d / skill.range - 0.5) * 2
-  hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: scale * (1 - (1 - RIM) * rim) })
+  hits.push({ by: i, to: other(i), slot: act.slot, skill, dx, dz, scale: scale * (1 - (1 - RIM) * rim), timed: act.timed })
 }
 
 function runWaves(s: State, hits: Hit[]): void {
@@ -398,7 +400,7 @@ function runWaves(s: State, hits: Hit[]): void {
     // Đầu sóng dày 0,3 ô về phía sau
     if (!w.hit && !o.falling && o.y <= skill.dy && across <= skill.half! && along > from - 0.3 && along <= w.dist) {
       w.hit = true
-      hits.push({ by: w.owner, to: other(w.owner), slot: 3, skill, dx: w.dx, dz: w.dz, scale: 1 })
+      hits.push({ by: w.owner, to: other(w.owner), slot: 3, skill, dx: w.dx, dz: w.dz, scale: 1, timed: w.timed })
     }
     return w.dist < skill.range
   })
@@ -427,7 +429,7 @@ function resolve(s: State, hits: Hit[]): void {
     if (immune[h.to]) { s.events.push({ type: 'resist', who: h.to }); continue }
     const basic = h.skill.interrupt === 'none'
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
-    const v = (h.skill.power * h.scale) / massOf(f)
+    const v = (h.skill.power * h.scale * (h.timed ? TIMED.power : 1)) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
@@ -438,7 +440,7 @@ function resolve(s: State, hits: Hit[]): void {
       f.launched = true
       if (h.skill.target === 'airborne') f.airborne = true
     }
-    s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v })
+    s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v, timed: h.timed })
   }
 }
 

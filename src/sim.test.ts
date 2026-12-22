@@ -74,6 +74,24 @@ test('nhún đúng nhịp: sớm hay trễ dưới 0,1 giây thì nảy cao hơn
   }
 })
 
+test('chiêu bấm trong cú nảy đúng nhịp đẩy mạnh hơn 25%, kể cả khi trúng sau cú nảy đó', () => {
+  const speed = (a: CharId, slot: Slot, boost: boolean) => {
+    const s = duel(a, 'loxo')
+    s.f[0].boost = boost
+    s.f[1].fx = -1
+    step(s, [press(slot), IDLE])
+    s.f[0].boost = false
+    for (let n = 0; n < 400; n++) {
+      const e = s.events.find(e => e.type === 'hit')
+      if (e?.type === 'hit') { assert.equal(e.timed, boost); return e.speed }
+      s.f[1].x = s.f[0].x + 0.7; s.f[1].z = s.f[0].z; s.f[1].y = s.f[0].y // giữ đối thủ sát bên
+      step(s, [IDLE, IDLE])
+    }
+    throw Error(`${a} ${slot} không trúng`)
+  }
+  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) near(speed(id, slot, true) / speed(id, slot, false), 1.25, 1e-6, `${id} ${slot}`)
+})
+
 test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không được; gõ liên tục cũng vậy', () => {
   const s = createState('bong', 'ta')
   toLanding(s, 0.2); step(s, [JUMP, IDLE]); run(s, 0.15)

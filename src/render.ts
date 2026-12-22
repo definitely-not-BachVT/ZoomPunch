@@ -183,7 +183,7 @@ export class View {
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
       if (skill.kind === 'landing' || skill.kind === 'leap' || skill.kind === 'wave') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
-      this.burst(f)
+      this.burst(f, e.timed)
       a.trailColor = e.slot === 3 ? '#cf3527' : '#f5b82e'
       if (e.slot === 3) this.shake = 1
     }
@@ -402,10 +402,10 @@ export class View {
     })
   }
 
-  private burst(f: Fighter): void {
+  private burst(f: Fighter, timed: boolean): void {
     for (let n = 0; n < 6; n++) {
       const a = (n / 6) * Math.PI * 2 + 0.4
-      const bar = this.flat(new THREE.PlaneGeometry(0.32, 0.08), '#2b2a33', 60, 1)
+      const bar = this.flat(new THREE.PlaneGeometry(timed ? 0.5 : 0.32, timed ? 0.14 : 0.08), timed ? '#f5b82e' : '#2b2a33', 60, 1)
       const { x, y, z } = f
       this.add(bar, 0.18, (k, m) => {
         m.quaternion.copy(this.camera.quaternion)
