@@ -143,5 +143,27 @@ export const ARENA = [
 ]
 export const COLS = ARENA[0]!.length
 export const ROWS = ARENA.length
-export const tileAt = (x: number, z: number): string | undefined => ARENA[Math.floor(z)]?.[Math.floor(x)]
+
+const BIG_ARENA = [
+  '.....................',
+  '.....................',
+  '..ii.............ii..',
+  '..i...............i..',
+  '.....r.........r.....',
+  '.....................',
+  '...r......i......r...',
+  '.....................',
+  '.....r.........r.....',
+  '..i...............i..',
+  '..ii.............ii..',
+  '.....................',
+  '.....................',
+]
+export type Mode = 'duel' | 'deathmatch'
+/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power, cd: nhân lực và thời gian hồi của K, L, Ult. */
+export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: number; cd: number }> = {
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: 1, cd: 1 },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: 1.5, cd: 0.6 },
+}
+export const tileAt = (x: number, z: number, mode: Mode = 'duel'): string | undefined => MODES[mode].tiles[Math.floor(z)]?.[Math.floor(x)]
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5 }

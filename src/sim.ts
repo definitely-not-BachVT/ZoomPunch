@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, STUN, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, tileAt, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -55,6 +55,8 @@ export type Fighter = {
   act: Act | null
   buf: { slot: Slot; t: number } | null
   unstoppable: number
+  /** Vừa hồi sinh: miễn đẩy chừng này giây nữa, mất ngay khi ra chiêu. */
+  shield: number
   heavy: number
   /** Còn bị chậm bao lâu vì trúng đánh thường. */
   slow: number
@@ -76,6 +78,7 @@ export type SimEvent =
   | { type: 'fall'; who: number }
 
 export type State = {
+  mode: Mode
   t: number
   /** Từ hai người trở lên, ai cũng là đối thủ của nhau. */
   f: [Fighter, Fighter, ...Fighter[]]
@@ -88,6 +91,9 @@ export type State = {
 type Hit = { by: number; to: number; slot: Slot; skill: Skill; dx: number; dz: number; scale: number; timed: boolean }
 
 export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].skills[slot]
+/** Thời gian hồi của chiêu trong chế độ này. */
+export const cooldownOf = (s: State, f: Fighter, slot: Slot): number => skillOf(f, slot).cd * (slot === 0 ? 1 : MODES[s.mode].cd)
+const isImmune = (f: Fighter) => f.unstoppable > 0 || f.shield > 0
 export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && skillOf(f, f.act.slot).kind === 'channel'
 /** Một nhịp nảy: thời gian bay cộng thời gian lún. */
 export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g) + CHARACTERS[id].dwell
@@ -112,20 +118,23 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
     char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, stun: 0, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
-    act: null, buf: null, unstoppable: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
+    act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
   }
 }
 
 /** Mọi người đứng đều trên một vòng tròn giữa sàn, nhìn vào giữa. */
-export function createState(...chars: [CharId, CharId, ...CharId[]]): State {
+export const createState = (...chars: [CharId, CharId, ...CharId[]]): State => createMatch('duel', chars)
+export function createMatch(mode: Mode, chars: readonly CharId[]): State {
+  const { cols, rows, ring, cd } = MODES[mode]
   const f = chars.map((char, n) => {
     const a = Math.PI + (n * 2 * Math.PI) / chars.length
     const clean = (v: number) => Math.round(v * 1e6) / 1e6
-    const fighter = createFighter(char, COLS / 2 + clean(3 * Math.cos(a)), ROWS / 2 + clean(3 * Math.sin(a)), 1)
+    const fighter = createFighter(char, cols / 2 + clean(ring * Math.cos(a)), rows / 2 + clean(ring * Math.sin(a)), 1)
+    fighter.cds[3] *= cd
     ;[fighter.fx, fighter.fz] = snap8(-Math.cos(a), -Math.sin(a))
     return fighter
   }) as State['f']
-  return { t: 0, f, waves: [], events: [], winner: null }
+  return { mode, t: 0, f, waves: [], events: [], winner: null }
 }
 
 export function step(s: State, inputs: readonly Input[]): void {
@@ -140,7 +149,7 @@ export function step(s: State, inputs: readonly Input[]): void {
   runWaves(s, hits)
   resolve(s, hits)
 
-  if (s.winner !== null) return
+  if (s.winner !== null || s.mode !== 'duel') return // Deathmatch tính thắng thua theo điểm
   const left = s.f.flatMap((f, i) => (f.falling ? [] : [i]))
   if (left.length < 2) s.winner = left[0] ?? 'draw'
 }
@@ -149,6 +158,7 @@ function control(s: State, i: number, input: Input): void {
   const f = s.f[i]!
   for (const k of [0, 1, 2, 3] as const) f.cds[k] = Math.max(0, f.cds[k] - DT)
   f.unstoppable = Math.max(0, f.unstoppable - DT)
+  f.shield = Math.max(0, f.shield - DT)
   f.heavy = Math.max(0, f.heavy - DT)
   f.slow = Math.max(0, f.slow - DT)
   f.stun = f.launched ? Math.max(0, f.stun - DT) : 0
@@ -163,9 +173,10 @@ function control(s: State, i: number, input: Input): void {
   const { slot } = f.buf
   const skill = skillOf(f, slot)
   f.buf = null
-  f.cds[slot] = skill.cd
+  f.cds[slot] = cooldownOf(s, f, slot)
+  f.shield = 0
   const o = nearestFoe(s, i) ?? f
-  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(f, o), hits: [], timed: f.boost }
+  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost }
   if (skill.self === 'heavy') f.heavy = skill.windup + 1
   s.events.push({ type: 'cast', who: i, slot })
 }
@@ -209,18 +220,18 @@ function face(f: Fighter, input: Input): void {
   f.fz = z
 }
 
-function leapTarget(f: Fighter, o: Fighter): { tx: number; tz: number } {
+function leapTarget(s: State, f: Fighter, o: Fighter): { tx: number; tz: number } {
   const x = o.x - f.x
   const z = o.z - f.z
   const k = Math.min(1, LEAP_REACH / Math.max(0.01, Math.hypot(x, z)))
   const inside = (v: number, max: number) => Math.min(max - 0.5, Math.max(0.5, v))
-  return { tx: inside(f.x + x * k, COLS), tz: inside(f.z + z * k, ROWS) }
+  return { tx: inside(f.x + x * k, MODES[s.mode].cols), tz: inside(f.z + z * k, MODES[s.mode].rows) }
 }
 
 function pullOn(s: State, i: number): [number, number] {
   const f = s.f[i]!
   const sum: [number, number] = [0, 0]
-  if (f.unstoppable > 0 || f.falling) return sum
+  if (isImmune(f) || f.falling) return sum
   for (const n of foesOf(s, i)) {
     const c = s.f[n]!
     if (!isChanneling(c)) continue
@@ -296,7 +307,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     left -= t
     if (t < tl) break
     f.y = 0
-    const tile = tileAt(f.x, f.z)
+    const tile = tileAt(f.x, f.z, s.mode)
     if (tile === undefined) {
       f.falling = true
       f.launched = true
@@ -442,7 +453,7 @@ function runWaves(s: State, hits: Hit[]): void {
 
 /** Gom mọi đòn của bước này: ép tung chiêu trước, rồi hiệu ứng, cuối cùng mới tính lực đẩy. */
 function resolve(s: State, hits: Hit[]): void {
-  const immune = s.f.map(f => f.unstoppable > 0)
+  const immune = s.f.map(isImmune)
   for (let n = 0; n < hits.length; n++) { // chiêu bị ép có thể thêm đòn mới vào cuối danh sách
     const h = hits[n]!
     const f = s.f[h.to]!
@@ -465,7 +476,7 @@ function resolve(s: State, hits: Hit[]): void {
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
     if (!basic) f.combo = f.launched ? f.combo + 1 : 1
     const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
-    const v = (h.skill.power * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
+    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power) * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
@@ -501,7 +512,8 @@ export const escapes = (f: Fighter): Slot[] =>
 export function willFall(s: State, i: number): boolean {
   const f = s.f[i]!
   if (!falls(s, i)) return false
-  const ways = [[-f.kx, -f.kz], [COLS / 2 - f.x, ROWS / 2 - f.z]].map(([x, z]) => {
+  const { cols, rows } = MODES[s.mode]
+  const ways = [[-f.kx, -f.kz], [cols / 2 - f.x, rows / 2 - f.z]].map(([x, z]) => {
     const d = Math.hypot(x!, z!) || 1
     return { mx: x! / d, mz: z! / d }
   })
