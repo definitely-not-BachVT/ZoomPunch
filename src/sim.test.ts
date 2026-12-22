@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHARACTERS, type CharId, type Slot, STUN } from './data.ts'
+import { CHARACTERS, COLS, type CharId, type Slot, STUN } from './data.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
@@ -30,7 +30,7 @@ test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng đ�
 })
 
 test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
-  for (const [id, expected] of [['bong', 8.1], ['loxo', 6.4], ['ta', 2.1]] as const) {
+  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00]] as const) {
     const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
     f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
     f.kx = 7 / c.m; f.launched = true
@@ -248,7 +248,7 @@ function burst(seconds: number, gap: number): number {
 }
 
 test('Mắt Bão: thả ra là bung; vận càng lâu và đứng càng gần thì càng mạnh; quá 5 giây tự bung', () => {
-  assert.ok(burst(0, 0.5) > 2 && burst(0, 0.5) < burst(2, 0.5)); assert.ok(burst(2, 0.5) < burst(4, 0.5))
+  assert.ok(burst(0, 0.5) > STORM * 0.15 && burst(0, 0.5) < burst(2, 0.5)); assert.ok(burst(2, 0.5) < burst(4, 0.5))
   assert.ok(burst(4, 3.5) < burst(4, 2) && burst(4, 2) < burst(4, 0.5))
   near(burst(9, 0.01), STORM, STORM * 0.02); near(burst(9, 3.99), STORM * 0.3, STORM * 0.02)
   const s = duel('bong', 'ta', 8)
@@ -353,4 +353,29 @@ test('tự cứu: đòn vừa thì lái ngược là trụ lại, đòn mạnh v
   assert.ok(first(IDLE) < first(back), 'lái ngược có ích')
   assert.ok(first(back) < first({ ...back, press: 2 }), 'lướt có ích')
   assert.equal(fate(20, { ...back, press: 2 }), 'rơi')
+})
+
+/** Người vừa trúng thẳng chiêu này, giữa cú nảy, cách mép phải chừng này ô. */
+function struck(by: CharId, slot: Slot, to: CharId, gap: number): State {
+  const s = createState('loxo', to), c = CHARACTERS[to], skill = CHARACTERS[by].skills[slot]
+  const v = skill.power / c.m, a = (skill.angle * Math.PI) / 180
+  Object.assign(s.f[1], { x: COLS - gap, y: c.h / 2, vy: v * Math.sin(a), kx: v * Math.cos(a), launched: true, stun: slot === 3 ? STUN.ult : STUN.skill, cds: [0, 0, 0, 99] })
+  s.f[0].x = 1; s.f[0].z = 1
+  return s
+}
+
+test('trúng thẳng Ult: ở giữa sàn thì còn cứu được, sát mép thì chắc chắn rơi', () => {
+  for (const by of IDS) for (const to of IDS) {
+    assert.ok(!willFall(struck(by, 3, to, COLS / 2), 1), `${by} → ${to} giữa sàn`)
+    assert.ok(willFall(struck(by, 3, to, 1.5), 1), `${by} → ${to} sát mép`)
+  }
+})
+
+test('chiêu cơ bản vẫn đẩy được người lái ngược', () => {
+  for (const by of IDS) for (const slot of [1, 2] as const) for (const to of IDS) {
+    const s = struck(by, slot, to, COLS - 4)
+    let far = 4
+    for (let n = 0; n < 400 && s.f[1].launched; n++) { step(s, [IDLE, { mx: -1, mz: 0, press: null }]); far = Math.max(far, s.f[1].x) }
+    assert.ok(far - 4 > (to === 'ta' ? 0.4 : 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
+  }
 })

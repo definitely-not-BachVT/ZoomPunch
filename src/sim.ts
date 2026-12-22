@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, STUN, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COLS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, SLOW, STUN, TIMED, tileAt, type CharId, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -241,7 +241,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
     vz += (act.dz * skill!.range) / skill!.active
   } else if (!f.stun && !f.falling) {
     const len = Math.max(1, Math.hypot(input.mx, input.mz))
-    const v = (c.speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1)) / len
+    const v = (c.speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)) / len
     vx += input.mx * v
     vz += input.mz * v
   }
