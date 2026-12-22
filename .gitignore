@@ -1,0 +1,6 @@
+PROJECT.md
+CLAUDE.md
+design/
+node_modules/
+dist/
+.env*
