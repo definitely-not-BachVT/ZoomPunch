@@ -91,6 +91,7 @@ function storm(foe: CharId, channelled = 0.5): State {
   const s = duel('bong', foe)
   step(s, [press(3), IDLE])
   run(s, 0.6 + channelled); assert.ok(isChanneling(s.f[0]))
+  s.f[0].unstoppable = 0 // Bão bông vốn miễn ngăn cản; tắt đi để thử luật ép tung sớm
   s.f[1].x = s.f[0].x + 1; s.f[1].z = s.f[0].z
   return s
 }
@@ -108,9 +109,22 @@ test('kỹ năng đẩy ép Bão bông bung ngay, đúng một lần, rồi Bôn
   step(s, [IDLE, press(1)]); const e = [...s.events, ...run(s, 3)]
   assert.equal(e.filter(v => v.type === 'forced').length, 1)
   assert.equal(e.filter(v => v.type === 'strike' && v.who === 0 && v.slot === 3).length, 1)
+  const ult = CHARACTERS.bong.skills[3].power
   const blast = e.find(v => v.type === 'hit' && v.who === 1)
-  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > 7 * 0.7 && blast.speed < 7 * 0.85, 'vận khoảng 1/2 thì mạnh khoảng 75%')
+  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > ult * 0.7 && blast.speed < ult * 0.85, 'vận khoảng 1/2 thì mạnh khoảng 75%')
   assert.ok(e.some(v => v.type === 'hit' && v.who === 0))
+})
+
+test('Bão bông: suốt lúc hút không bị đẩy, không bị bung sớm; lúc gồng thì vẫn bị đẩy', () => {
+  const s = duel('bong', 'loxo')
+  s.f[1].fx = -1
+  step(s, [press(3), press(1)])
+  assert.ok(run(s, 0.5).some(e => e.type === 'hit' && e.who === 0))
+  const c = duel('bong', 'loxo')
+  step(c, [press(3), IDLE]); run(c, 0.7)
+  c.f[1].x = c.f[0].x + 1; c.f[1].z = c.f[0].z; c.f[1].fx = -1
+  step(c, [IDLE, press(1)]); const e = [...c.events, ...run(c, 0.5)]
+  assert.ok(e.some(v => v.type === 'resist' && v.who === 0)); assert.ok(!e.some(v => v.type === 'forced')); assert.ok(isChanneling(c.f[0]))
 })
 
 test('Không thể ngăn cản thì vận tiếp và không bị đẩy', () => {
