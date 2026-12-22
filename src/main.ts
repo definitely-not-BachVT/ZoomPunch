@@ -91,7 +91,7 @@ function onEvent(e: SimEvent): void {
   const f = state.f[e.who]
   const audible = mode !== 'menu'
   if (e.type === 'land') {
-    if (audible) sound.bounce(CHARACTERS[f.char].m)
+    if (audible) sound.bounce[f.char]()
     const from = flightStart[e.who]
     if (from && !f.launched) {
       flightStart[e.who] = null

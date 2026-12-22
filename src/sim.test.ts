@@ -19,7 +19,7 @@ function duel(a: CharId, b: CharId, gap = 1): State {
   return s
 }
 
-test('nảy mãi đúng nhịp T = √(8h/g) và đúng độ cao h', () => {
+test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng độ cao h', () => {
   for (const id of IDS) {
     const s = createState(id, id)
     let top = 0, lands = 0
@@ -37,6 +37,18 @@ test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
     run(s, 15)
     near(f.x - 1.5, expected, 0.06, id)
   }
+})
+
+test('đang lún: quãng văng tạm dừng, vẫn tự đi được, trúng kỹ năng thì bật lên ngay', () => {
+  const s = createState('ta', 'loxo')
+  s.f[0].rest = 0.1; s.f[0].kx = 1
+  run(s, 3 * DT); assert.equal(s.f[0].x, 5.5); assert.equal(s.f[0].y, 0)
+  run(s, 1 * DT, { mx: 0, mz: 1, press: null }); assert.ok(s.f[0].z > 4.5); assert.equal(s.f[0].x, 5.5)
+  const d = duel('ta', 'loxo')
+  d.f[1].fx = -1
+  step(d, [IDLE, press(1)])
+  for (let n = 0; n < 30 && !d.events.some(e => e.type === 'hit'); n++) { d.f[0].rest = 0.1; d.f[0].y = 0; step(d, [IDLE, IDLE]) }
+  assert.ok(d.f[0].launched); assert.equal(d.f[0].rest, 0)
 })
 
 test('di chuyển theo tốc độ riêng, dừng ngay khi nhả phím', () => {

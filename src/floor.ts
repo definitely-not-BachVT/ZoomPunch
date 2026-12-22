@@ -14,6 +14,9 @@ const KINDS = ['.', 'i', 'r', 'target'] as const
 const CUTS = [0, 0.135, 0.26, 0.38, 0.5, 0.62, 0.74, 0.865, 1]
 const N = CUTS.length
 
+/** Độ lún theo phần thời gian đã nằm trên bạt, 0–1: xuống nhanh, đẩy lên chậm hơn. */
+export const sink = (p: number): number => (p <= 0 || p >= 1 ? 0 : Math.sin(Math.PI * p ** 0.7))
+
 const bulge = (u: number, v: number) => {
   const a = (u - 0.135) / 0.73
   const b = (v - 0.135) / 0.73
@@ -103,7 +106,7 @@ function drawFront(): CanvasRenderingContext2D {
   return g
 }
 
-type Dent = { depth: number; t: number }
+type Dent = { depth: number; hold: number; t: number }
 
 export class Floor {
   readonly group = new THREE.Group()
@@ -171,12 +174,13 @@ export class Floor {
     this.target = tile
   }
 
-  dent(x: number, z: number, depth: number): void {
+  /** hold: thời gian lún, khớp với lúc nhân vật còn trên bạt. */
+  dent(x: number, z: number, depth: number, hold: number): void {
     if (x < 0 || z < 0 || x >= COLS || z >= ROWS) return
     const tile = Math.floor(z) * COLS + Math.floor(x)
     const now = this.dents.get(tile)
-    // Hai người đáp cùng ô: lấy độ lõm lớn hơn
-    this.dents.set(tile, { depth: Math.max(depth, now && now.t < 0.06 ? now.depth : 0), t: 0 })
+    if (now && now.t < now.hold && now.depth > depth) return // hai người cùng ô: giữ độ lõm lớn hơn
+    this.dents.set(tile, { depth, hold, t: 0 })
   }
 
   update(dt: number): void {
@@ -185,16 +189,17 @@ export class Floor {
     const color = this.geometry.getAttribute('color') as THREE.BufferAttribute
     for (const [tile, d] of this.dents) {
       d.t += dt
-      // Lõm nhanh, bật vồng lên quá mức một chút, phẳng lại sau 0,25 giây
-      const y = d.t >= 0.25 ? 0 : -d.depth * (d.t < 0.03 ? d.t / 0.03 : Math.cos(((d.t - 0.03) / 0.22) * 1.5 * Math.PI) * (1 - (d.t - 0.03) / 0.22))
+      // Lõm rồi đẩy lên trong lúc lún, sau đó vồng quá mức và rung tắt dần trong 0,24 giây
+      const k = (d.t - d.hold) / 0.24
+      const y = k >= 1 ? 0 : k < 0 ? -d.depth * sink(d.t / d.hold) : d.depth * 0.5 * Math.sin(k * 2 * Math.PI) * (1 - k)
       for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
         const k = (tile * N + b) * N + a
         const v = bulge(CUTS[a]!, CUTS[b]!) * y
-        const shade = 1 + Math.min(0, v) * 2.6
+        const shade = 1 + Math.max(-0.3, Math.min(0, v)) * 1.9
         position.setY(k, v)
         color.setXYZ(k, shade, shade, shade)
       }
-      if (d.t >= 0.25) this.dents.delete(tile)
+      if (k >= 1) this.dents.delete(tile)
     }
     position.needsUpdate = true
     color.needsUpdate = true

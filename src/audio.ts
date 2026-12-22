@@ -51,7 +51,11 @@ function noise(time: number, gain: number, cutoff: number): void {
 }
 
 export const sound = {
-  bounce: (mass: number) => tone(260 / mass, 520 / mass, 0.12, 0.1 * mass),
+  bounce: {
+    bong: () => { noise(0.09, 0.12, 900); tone(300, 380, 0.1, 0.05) },
+    loxo: () => { tone(150, 520, 0.16, 0.13, 'triangle', 0.04); tone(480, 300, 0.12, 0.07, 'triangle', 0.18) },
+    ta: () => { noise(0.14, 0.7, 240); tone(95, 38, 0.24, 0.5) },
+  },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },
   charge: () => tone(120, 620, 0.55, 0.22, 'sawtooth'),

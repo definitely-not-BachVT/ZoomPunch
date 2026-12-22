@@ -1,7 +1,7 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
-import { CHARACTERS, COLS, ROWS, tileAt, type Slot } from './data.ts'
-import { Floor } from './floor.ts'
+import { CHARACTERS, COLS, ROWS, tileAt, type CharId, type Slot } from './data.ts'
+import { Floor, sink } from './floor.ts'
 import { isChanneling, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
@@ -15,9 +15,19 @@ const urls = import.meta.glob<string>('./assets/*.svg', { eager: true, query: '?
 export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
-type Actor = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; squash: number; flip: number; trail: number; trailColor: string }
+type Actor = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; since: number; flip: number; trail: number; trailColor: string }
 
 const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
+/**
+ * Chất liệu của từng nhân vật khi nảy. squash: bẹp trong lúc lún; stretch: dài người lúc bật lên, tắt dần trong time giây;
+ * sway: lắc trên đỉnh cú nảy; jolt: rung màn hình khi đáp.
+ */
+const FEEL: Record<CharId, { squash: number; stretch: number; time: number; sway: number; jolt: number }> = {
+  bong: { squash: 0.12, stretch: -0.1, time: 0.3, sway: 0.13, jolt: 0 },
+  loxo: { squash: 0.42, stretch: 0.3, time: 0.22, sway: 0, jolt: 0 },
+  ta: { squash: 0.03, stretch: 0, time: 0.1, sway: 0, jolt: 0.22 },
+}
+
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
 export class View {
@@ -91,14 +101,14 @@ export class View {
     const mesh = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ ...overlay, side: THREE.DoubleSide }))
     const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
     this.scene.add(mesh, shadow)
-    return { mesh, shadow, pose: null, poseLeft: 0, squash: 0, flip: 1, trail: 0, trailColor: '#f5b82e' }
+    return { mesh, shadow, pose: null, poseLeft: 0, since: 9, flip: 1, trail: 0, trailColor: '#f5b82e' }
   }
 
   reset(): void {
     this.focus = null
     this.shake = 0
     for (const f of this.fx.splice(0)) this.drop(f)
-    for (const a of this.actors) { a.poseLeft = 0; a.squash = 0 }
+    for (const a of this.actors) { a.poseLeft = 0; a.since = 9 }
   }
 
   resize(width: number, height: number): void {
@@ -119,9 +129,12 @@ export class View {
     const a = this.actors[e.who]
     const c = CHARACTERS[f.char]
     if (e.type === 'land') {
-      a.squash = 1
-      this.floor.dent(e.x, e.z, this.reduced ? 0.05 : c.dent)
-      if (c.dust === 3 && !this.reduced) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) this.floor.dent(e.x + x, e.z + z, 0.05)
+      a.since = 0
+      this.floor.dent(e.x, e.z, this.depth(c.dent), c.dwell)
+      if (c.dust === 3 && !this.reduced) {
+        for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || z) this.floor.dent(e.x + x, e.z + z, x && z ? 0.06 : 0.12, c.dwell)
+      }
+      this.shake = Math.max(this.shake, FEEL[c.id].jolt)
       this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z) === 'i')
     } else if (e.type === 'strike') {
       const skill = skillOf(f, e.slot)
@@ -154,8 +167,8 @@ export class View {
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
       const g = CHARACTERS[me.char].g
-      const left = (me.vy + Math.sqrt(me.vy * me.vy + 2 * g * Math.max(0, me.y))) / g
-      const moved = (n: 'x' | 'z') => (s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) : 0)
+      const left = (me.launched ? 0 : me.rest) + (me.vy + Math.sqrt(me.vy * me.vy + 2 * g * Math.max(0, me.y))) / g
+      const moved = (n: 'x' | 'z') => (me.launched ? me[n === 'x' ? 'kx' : 'kz'] : s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) : 0)
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
       else this.floor.setTarget(me.x + moved('x') * left, me.z + moved('z') * left)
     } else this.floor.setTarget(null)
@@ -179,9 +192,16 @@ export class View {
 
   get info() { return this.renderer.info }
 
+  /** Giảm chuyển động: ai cũng chỉ lõm nhẹ. */
+  private depth(dent: number): number { return this.reduced ? 0.05 : dent }
+
   private drawActor(f: Fighter, a: Actor, p: { x: number; y: number; z: number }, i: number, dt: number): void {
     a.poseLeft = Math.max(0, a.poseLeft - dt)
-    a.squash = Math.max(0, a.squash - dt * 8)
+    a.since += dt
+    const c = CHARACTERS[f.char]
+    const feel = FEEL[f.char]
+    const low = f.rest > 0 ? sink(a.since / c.dwell) : 0
+    const up = Math.max(0, 1 - (a.since - c.dwell) / feel.time)
     const act = f.act
     const active = act?.phase === 'active' && skillOf(f, act.slot).kind !== 'landing'
     const pose = active ? act.slot : a.poseLeft > 0 ? a.pose : f.launched ? 'hurt' : 'idle'
@@ -189,10 +209,13 @@ export class View {
     const dx = act ? act.dx : f.fx
     if (!f.launched && Math.abs(dx) > 0.15) a.flip = Math.sign(dx)
     const wind = act?.phase === 'windup' ? 0.1 : 0 // rùn người trước khi ra đòn
-    const q = 0.16 * a.squash + wind
-    a.mesh.scale.set(a.flip * (1 + q), 1 - q, 1)
-    a.mesh.position.set(p.x, p.y, p.z)
+    // Dương là bẹp, âm là dài người
+    const q = (feel.squash * low - (f.rest > 0 ? 0 : feel.stretch * up * Math.min(1, p.y * 4))) * (this.reduced ? 0.4 : 1) + wind
+    a.mesh.scale.set(a.flip * (1 + q * 0.7), 1 - q, 1)
+    a.mesh.position.set(p.x, p.y - this.depth(c.dent) * low, p.z)
     a.mesh.quaternion.copy(this.camera.quaternion)
+    // Càng gần đỉnh càng lắc, như cục bông trôi trong gió
+    if (feel.sway && !this.reduced && !f.falling) a.mesh.rotateZ(Math.sin(a.since * 9) * feel.sway * Math.min(1, p.y / c.h))
     if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * a.flip)
     // Rơi phía sau hoặc hai bên thì bị sàn che
     a.mesh.renderOrder = f.falling && p.z < ROWS ? 0.5 : 20 + p.z * 2 + i * 0.1

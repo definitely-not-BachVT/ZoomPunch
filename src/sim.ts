@@ -27,6 +27,8 @@ export type Fighter = {
   y: number
   z: number
   vy: number
+  /** Còn lún trên bạt bao lâu nữa. Lúc này vẫn đi và ra chiêu được, nhưng quãng văng tạm dừng. */
+  rest: number
   /** Vận tốc ngang do bị đẩy. Độ bám chỉ hãm phần này, không hãm phần tự đi. */
   kx: number
   kz: number
@@ -67,7 +69,8 @@ type Hit = { by: 0 | 1; to: 0 | 1; slot: Slot; skill: Skill; dx: number; dz: num
 
 export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].skills[slot]
 export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && skillOf(f, f.act.slot).kind === 'channel'
-export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g)
+/** Một nhịp nảy: thời gian bay cộng thời gian lún. */
+export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g) + CHARACTERS[id].dwell
 export const massOf = (f: Fighter): number => CHARACTERS[f.char].m * (f.heavy > 0 ? HEAVY.m : 1)
 const bounceSpeed = (id: CharId) => Math.sqrt(2 * CHARACTERS[id].g * CHARACTERS[id].h)
 const other = (i: 0 | 1): 0 | 1 => (i === 0 ? 1 : 0)
@@ -75,7 +78,7 @@ const SIDES = [0, 1] as const
 
 export function createFighter(char: CharId, x: number, z: number, fx: number): Fighter {
   return {
-    char, x, y: 0, z, vy: bounceSpeed(char), kx: 0, kz: 0, fx, fz: 0,
+    char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, kx: 0, kz: 0, fx, fz: 0,
     launched: false, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
     act: null, buf: null, unstoppable: 0, heavy: 0, airborne: false,
@@ -164,6 +167,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
   const skill = act && skillOf(f, act.slot)
 
   if (act?.phase === 'active' && skill!.kind === 'leap') {
+    f.rest = 0
     const k = Math.min(1, (act.t + DT) / skill!.active)
     f.x = act.x0 + (act.tx - act.x0) * k
     f.z = act.z0 + (act.tz - act.z0) * k
@@ -184,6 +188,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
     vz += input.mz * v
   }
   if (dashing) { // lướt ngang, giữ nguyên độ cao
+    f.rest = 0
     f.x += vx * DT
     f.z += vz * DT
     return false
@@ -193,6 +198,14 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
   let left = DT
   let landed = false
   while (left > 0) {
+    if (f.rest > 0) {
+      const t = Math.min(left, f.rest)
+      f.x += (vx - f.kx) * t
+      f.z += (vz - f.kz) * t
+      f.rest -= t
+      left -= t
+      continue
+    }
     const tl = f.falling ? Infinity : (f.vy + Math.sqrt(f.vy * f.vy + 2 * c.g * Math.max(0, f.y))) / c.g
     const t = Math.min(left, tl)
     f.x += vx * t
@@ -212,6 +225,7 @@ function move(s: State, i: 0 | 1, input: Input, pull: readonly [number, number])
     }
     landed = true
     f.vy = bounceSpeed(f.char)
+    f.rest = c.dwell
     const mu = Math.min(1, Math.max(0.05, c.mu * GRIP[tile]! * (f.heavy > 0 ? HEAVY.mu : 1)))
     vx -= f.kx * mu
     vz -= f.kz * mu
@@ -284,6 +298,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
       if (done) {
         f.y = 0
         f.vy = bounceSpeed(f.char)
+        f.rest = CHARACTERS[f.char].dwell
         s.events.push({ type: 'land', who: i, x: f.x, z: f.z })
         strike(s, i, act)
         radial(s, i, hits, 1)
@@ -368,6 +383,7 @@ function resolve(s: State, hits: Hit[]): void {
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
     if (!basic) {
+      f.rest = 0 // trúng kỹ năng thì bật khỏi bạt ngay
       f.vy += v * Math.sin(a)
       f.launched = true
       if (h.skill.target === 'airborne') f.airborne = true

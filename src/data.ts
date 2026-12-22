@@ -49,6 +49,8 @@ export type Character = {
   g: number
   mu: number
   speed: number
+  /** Thời gian lún trên bạt trước khi bật lên lại, giây. */
+  dwell: number
   /** Độ lõm của bạt khi đáp, chỉ là hình ảnh. */
   dent: number
   dust: 1 | 2 | 3
@@ -61,7 +63,7 @@ const ULT = { cd: 20, power: 7 }
 export const CHARACTERS: Record<CharId, Character> = {
   bong: {
     id: 'bong', name: 'Bông', tagline: 'Nhẹ, nảy cao, dễ văng xa',
-    m: 0.8, h: 1.6, g: 16, mu: 0.55, speed: 2.6, dent: 0.08, dust: 1,
+    m: 0.8, h: 1.6, g: 16, mu: 0.55, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
     skills: [
       { id: 'phuibong', name: 'Phủi bông', desc: 'Thò tay bông ra phủi.', kind: 'melee', interrupt: 'none', cd: 1 / 0.9, windup: 0.15, active: HIT, power: 0.25, angle: 0, range: 1.3, dy: 1 },
       { id: 'thoibay', name: 'Thổi bay', desc: 'Thổi một luồng gió thẳng 4 ô, đẩy nhẹ.', kind: 'line', interrupt: 'force', cd: 3, windup: 0.12, active: 0.15, power: 1.3, angle: 10, range: 4, half: 0.6, dy: 1.6 },
@@ -71,7 +73,7 @@ export const CHARACTERS: Record<CharId, Character> = {
   },
   loxo: {
     id: 'loxo', name: 'Lò Xo', tagline: 'Cân bằng, dễ làm quen',
-    m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dent: 0.12, dust: 2,
+    m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dwell: 0.07, dent: 0.12, dust: 2,
     skills: [
       { id: 'cungdau', name: 'Cụng đầu', desc: 'Gập lò xo rồi bật đầu tới.', kind: 'melee', interrupt: 'none', cd: 1 / 0.75, windup: 0.2, active: HIT, power: 0.35, angle: 0, range: 1.3, dy: 1 },
       { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.12, active: 0.12, power: 1.5, angle: 0, range: 2, half: 0.6, dy: 1 },
@@ -81,7 +83,7 @@ export const CHARACTERS: Record<CharId, Character> = {
   },
   ta: {
     id: 'ta', name: 'Tạ', tagline: 'Nặng, nảy thấp, khó đẩy',
-    m: 1.5, h: 0.6, g: 26, mu: 0.65, speed: 1.6, dent: 0.22, dust: 3,
+    m: 1.5, h: 0.6, g: 26, mu: 0.65, speed: 1.6, dwell: 0.16, dent: 0.4, dust: 3,
     skills: [
       { id: 'quaixich', name: 'Quai xích', desc: 'Vung quả tạ nhỏ bên hông.', kind: 'melee', interrupt: 'none', cd: 1 / 0.55, windup: 0.35, active: HIT, power: 0.5, angle: 0, range: 1.5, dy: 1 },
       { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.12, active: 0.22, power: 1.5, angle: 0, range: 2, half: 0.75, dy: 1 },
