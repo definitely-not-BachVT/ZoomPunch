@@ -1,6 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { COLS, ROWS, tileAt, type Slot } from './data.ts'
-import { skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
@@ -25,13 +25,16 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
   let mx = 0
   let mz = 0
   let press: Slot | null = null
+  let jump = false // cú đáp tới có canh nhịp không
 
   return s => {
     const f = s.f[me]
     const foe = s.f[me === 0 ? 1 : 0]
     memory.push({ x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, act: foe.act?.phase === 'windup' ? foe.act.slot : null, wave: s.waves.some(w => w.owner !== me) })
     const o = memory.length > DELAY ? memory.shift()! : memory[0]!
-    if (--think > 0) return { mx, mz, press: null }
+    if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
+    const tap = jump && f.vy < 0 && landIn(f) < 0.05
+    if (--think > 0) return { mx, mz, press: null, jump: tap }
     think = 6 + Math.floor(random() * 9)
 
     press = null
@@ -44,7 +47,7 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
       mz = Math.sin(a)
       press = slot
     }
-    return { mx, mz, press }
+    return { mx, mz, press, jump: tap }
   }
 }
 

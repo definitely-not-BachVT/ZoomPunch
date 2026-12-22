@@ -1,8 +1,8 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
-import { CHARACTERS, COLS, ROWS, tileAt, type CharId, type Slot } from './data.ts'
+import { CHARACTERS, COLS, ROWS, TIMED, tileAt, type CharId, type Slot } from './data.ts'
 import { Floor, sink } from './floor.ts'
-import { isChanneling, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
+import { isChanneling, landIn, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
@@ -57,6 +57,7 @@ export class View {
   private readonly floor: Floor
   private readonly actors: [Actor, Actor]
   private readonly ring: THREE.Mesh
+  private readonly beat: THREE.MeshBasicMaterial
   private readonly arrows: [THREE.Group, THREE.Group]
   private readonly fx: Fx[] = []
   private readonly live = new THREE.Group()
@@ -84,7 +85,8 @@ export class View {
 
     this.actors = [this.actor(), this.actor()]
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2b2a33', ...overlay }))
-    const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay }))
+    this.beat = new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay })
+    const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), this.beat)
     this.ring.renderOrder = 6
     inner.renderOrder = 7
     this.ring.add(inner)
@@ -170,6 +172,8 @@ export class View {
       }
       this.shake = Math.max(this.shake, FEEL[c.id].jolt)
       this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z) === 'i')
+    } else if (e.type === 'timed') {
+      this.blast(e.x, e.z, 0.9)
     } else if (e.type === 'strike') {
       const skill = skillOf(f, e.slot)
       a.pose = e.slot
@@ -214,8 +218,9 @@ export class View {
     this.ring.visible = me !== null && !me.falling
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
-      const g = CHARACTERS[me.char].g
-      const left = (me.launched ? 0 : me.rest) + (me.vy + Math.sqrt(me.vy * me.vy + 2 * g * Math.max(0, me.y))) / g
+      const left = (me.launched ? 0 : me.rest) + landIn(me)
+      // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp
+      this.beat.color.set(!me.launched && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : '#127a75')
       const moved = (n: 'x' | 'z') => (me.launched ? me[n === 'x' ? 'kx' : 'kz'] : s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) : 0)
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
       else this.floor.setTarget(me.x + moved('x') * left, me.z + moved('z') * left)

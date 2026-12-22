@@ -53,6 +53,7 @@ let overFor = 0
 let flightStart: ({ x: number; z: number } | null)[] = [null, null]
 const held = new Set<string>()
 let queued: Slot | null = null
+let jump = false
 let view: View
 
 function start(next: 'menu' | 'play'): void {
@@ -67,6 +68,7 @@ function start(next: 'menu' | 'play'): void {
   overFor = 0
   flightStart = [null, null]
   queued = null
+  jump = false
   view.reset()
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
@@ -81,9 +83,10 @@ function readInput(): Input {
   let mx = 0
   let mz = 0
   for (const code of held) { mx += MOVES[code]![0]; mz += MOVES[code]![1] }
-  const press = queued
+  const input = { mx, mz, press: queued, jump }
   queued = null
-  return { mx, mz, press }
+  jump = false
+  return input
 }
 
 function onEvent(e: SimEvent): void {
@@ -98,6 +101,8 @@ function onEvent(e: SimEvent): void {
       const d = Math.round(Math.hypot(f.x - from.x, f.z - from.z))
       if (d >= 2 && audible) pop(`Văng ${d} ô!`, f.x, 2, f.z)
     }
+  } else if (e.type === 'timed') {
+    if (audible && e.who === 0) sound.timed()
   } else if (e.type === 'cast' && e.slot === 3 && audible) {
     sound.charge()
     pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
@@ -292,6 +297,7 @@ function wire(): void {
     if (mode !== 'play' || paused || e.ctrlKey || e.metaKey || e.altKey) return
     if (e.code === 'Escape') { e.preventDefault(); openSettings(); return }
     if (e.code in MOVES) held.add(e.code)
+    else if (e.code === 'Space') { if (!e.repeat) jump = true }
     else if (e.code in KEYS) { if (!e.repeat) queued = KEYS[e.code]! }
     else return
     e.preventDefault()

@@ -56,6 +56,7 @@ export const sound = {
     loxo: () => { tone(150, 520, 0.16, 0.13, 'triangle', 0.04); tone(480, 300, 0.12, 0.07, 'triangle', 0.18) },
     ta: () => { noise(0.14, 0.7, 240); tone(95, 38, 0.24, 0.5) },
   },
+  timed: () => { tone(660, 990, 0.12, 0.16, 'triangle'); tone(990, 1320, 0.14, 0.12, 'triangle', 0.07) },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },
   charge: () => tone(120, 620, 0.55, 0.22, 'sawtooth'),

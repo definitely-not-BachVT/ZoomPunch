@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CHARACTERS, type CharId, type Slot } from './data.ts'
-import { bounceTime, createState, DT, IDLE, isChanneling, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { bounceTime, createState, DT, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
@@ -49,6 +49,39 @@ test('đang lún: quãng văng tạm dừng, vẫn tự đi được, trúng k�
   step(d, [IDLE, press(1)])
   for (let n = 0; n < 30 && !d.events.some(e => e.type === 'hit'); n++) { d.f[0].rest = 0.1; d.f[0].y = 0; step(d, [IDLE, IDLE]) }
   assert.ok(d.f[0].launched); assert.equal(d.f[0].rest, 0)
+})
+
+const JUMP: Input = { mx: 0, mz: 0, press: null, jump: true }
+/** Chạy tới sát cú đáp kế tiếp, còn cách chừng này giây. */
+function toLanding(s: State, before: number): void {
+  run(s, 0.25)
+  while (s.f[0].rest > 0 || s.f[0].vy > 0 || landIn(s.f[0]) > before) step(s, [IDLE, IDLE])
+}
+
+test('nhún đúng nhịp: sớm hay trễ dưới 0,1 giây thì nảy cao hơn 30%, đi nhanh hơn 20%, chỉ một cú', () => {
+  for (const id of IDS) for (const late of [false, true]) {
+    const s = createState(id, id), c = CHARACTERS[id], f = s.f[0]
+    toLanding(s, 0.07)
+    if (late) { while (f.since > 0.05) step(s, [IDLE, IDLE]); run(s, 0.07) }
+    step(s, [JUMP, IDLE])
+    while (!f.boost && f.since > 0.05) step(s, [IDLE, IDLE])
+    assert.ok(f.boost, `${id} trễ: ${late}`)
+    const { x } = f
+    run(s, 6 * DT, { mx: 1, mz: 0, press: null }); near(f.x - x, c.speed * 1.2 * 6 * DT, 0.001, id)
+    let top = 0
+    while (f.boost) { step(s, [IDLE, IDLE]); top = Math.max(top, f.y) }
+    near(top, c.h * 1.3, 0.02, id)
+  }
+})
+
+test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không được; gõ liên tục cũng vậy', () => {
+  const s = createState('bong', 'ta')
+  toLanding(s, 0.2); step(s, [JUMP, IDLE]); run(s, 0.15)
+  assert.ok(!run(s, 0.1, JUMP).some(e => e.type === 'timed'))
+  for (const id of IDS) {
+    const m = createState(id, id)
+    assert.equal(run(m, 5, JUMP).filter(e => e.type === 'timed').length, 0, id)
+  }
 })
 
 test('di chuyển theo tốc độ riêng, dừng ngay khi nhả phím', () => {
