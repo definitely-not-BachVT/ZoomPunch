@@ -126,9 +126,10 @@ test('hai người cùng tung chiêu trong một bước: kết quả đối x�
   for (const slot of [0, 1, 2, 3] as const) for (const id of IDS) {
     const s = duel(id, id)
     s.f[0].x = 8; s.f[1].x = 9; s.f[1].fx = -1
-    step(s, [press(slot), press(slot)])
+    s.f[0].z = 4; s.f[1].z = 5 // lệch hàng, vừa đi vừa ra chiêu
+    step(s, [press(slot, 1, 1), press(slot, -1, -1)])
     for (let n = 0; n < 240; n++) step(s, [IDLE, IDLE])
-    near(s.f[0].x - 8.5, 8.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(Math.abs(s.f[0].z - 4.5), Math.abs(s.f[1].z - 4.5), 1e-6) // Lướt mây hất mỗi người sang một bên
+    near(s.f[0].x - 8.5, 8.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(s.f[0].z - 4.5, 4.5 - s.f[1].z, 1e-6)
     assert.ok(s.winner === null || s.winner === 'draw')
   }
 })

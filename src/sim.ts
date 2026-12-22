@@ -91,10 +91,8 @@ export function step(s: State, inputs: readonly [Input, Input]): void {
   s.t += DT
   // Tính lực hút trước khi ai đó di chuyển, để kết quả không phụ thuộc thứ tự hai bên.
   const pulls = [pullOn(s, 0), pullOn(s, 1)] as const
-  const landed = SIDES.map(i => {
-    control(s, i, inputs[i])
-    return move(s, i, inputs[i], pulls[i])
-  })
+  for (const i of SIDES) control(s, i, inputs[i]) // cả hai cùng ngắm theo vị trí cũ
+  const landed = SIDES.map(i => move(s, i, inputs[i], pulls[i]))
   const hits: Hit[] = []
   for (const i of SIDES) runAct(s, i, landed[i]!, hits)
   runWaves(s, hits)

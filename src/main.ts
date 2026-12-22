@@ -279,7 +279,8 @@ function wire(): void {
   click('again', () => { $<HTMLDialogElement>('result').close(); start('play') })
   click('home', () => { $<HTMLDialogElement>('result').close(); start('menu') })
   $('settings').addEventListener('close', () => { paused = false })
-  $('result').addEventListener('cancel', e => e.preventDefault()) // phải chọn một trong hai nút
+  // Esc ở bảng kết quả: về màn hình chính. Hai nút kia đã đổi mode trước khi sự kiện này tới.
+  $('result').addEventListener('close', () => { if (mode === 'over') start('menu') })
 
   $('set-zoom').addEventListener('input', e => setZoom(Number((e.target as HTMLInputElement).value)))
   $('set-focus').addEventListener('change', e => { settings.focus = (e.target as HTMLInputElement).checked; applySettings() })
