@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { CHARACTERS, type CharId, type Slot } from './data.ts'
+import { bounceTime, createState, DT, IDLE, isChanneling, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+
+const IDS: CharId[] = ['bong', 'loxo', 'ta']
+const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
+const near = (a: number, b: number, eps: number, msg?: string) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} khác ${b}`)
+function run(s: State, seconds: number, a: Input = IDLE, b: Input = IDLE): SimEvent[] {
+  const all: SimEvent[] = []
+  for (let n = Math.round(seconds / DT); n > 0; n--) { step(s, [a, b]); all.push(...s.events) }
+  return all
+}
+/** Đặt hai người cạnh nhau, Ult sẵn sàng. */
+function duel(a: CharId, b: CharId, gap = 1): State {
+  const s = createState(a, b)
+  s.f[0].x = 6.5; s.f[1].x = 6.5 + gap
+  s.f[0].cds = [0, 0, 0, 0]; s.f[1].cds = [0, 0, 0, 0]
+  return s
+}
+
+test('nảy mãi đúng nhịp T = √(8h/g) và đúng độ cao h', () => {
+  for (const id of IDS) {
+    const s = createState(id, id)
+    let top = 0, lands = 0
+    for (let n = 0; n < 1200; n++) { step(s, [IDLE, IDLE]); top = Math.max(top, s.f[0].y); lands += s.events.filter(e => e.type === 'land' && e.who === 0).length }
+    near(lands, 20 / bounceTime(id), 1, id)
+    near(top, CHARACTERS[id].h, 0.01, id)
+  }
+})
+
+test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
+  for (const [id, expected] of [['bong', 10.3], ['loxo', 6.4], ['ta', 2.1]] as const) {
+    const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
+    f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
+    f.kx = 7 / c.m; f.launched = true
+    run(s, 15)
+    near(f.x - 1.5, expected, 0.06, id)
+  }
+})
+
+test('di chuyển theo tốc độ riêng, dừng ngay khi nhả phím', () => {
+  for (const id of IDS) {
+    const s = createState(id, id)
+    run(s, 1, { mx: 1, mz: 0, press: null }); near(s.f[0].x - 5.5, CHARACTERS[id].speed, 0.01, id)
+    const { x } = s.f[0]; run(s, 1); assert.equal(s.f[0].x, x)
+  }
+})
+
+test('tự đi ra ngoài sàn thì rơi và thua', () => {
+  const s = createState('bong', 'ta')
+  run(s, 6, { mx: -1, mz: 0, press: null })
+  assert.equal(s.winner, 1)
+})
+
+test('một lần gõ một đòn; gõ liên tục không đánh nhanh hơn nhịp', () => {
+  for (const id of IDS) {
+    const s = duel(id, 'ta')
+    step(s, [press(0), IDLE]); assert.equal(s.events.filter(e => e.type === 'cast').length, 1)
+    assert.equal(run(s, 5).filter(e => e.type === 'cast').length, 0)
+    const spam = run(duel(id, 'ta', 8), 10, press(0)).filter(e => e.type === 'cast' && e.who === 0).length
+    assert.ok(spam <= Math.ceil(10 / CHARACTERS[id].skills[0].cd), `${id}: ${spam}`)
+  }
+})
+
+test('đánh thường: đẩy nhẹ, không mất điều khiển, chỉ trúng khi lệch dưới 1 ô cao', () => {
+  const s = duel('ta', 'bong')
+  step(s, [press(0), IDLE])
+  s.f[1].y = 0.5; s.f[1].vy = 0
+  const hits = run(s, 0.5).filter(e => e.type === 'hit')
+  assert.equal(hits.length, 1); assert.equal(s.f[1].launched, false); assert.ok(s.f[1].kx > 0)
+  const high = duel('ta', 'bong')
+  step(high, [press(0), IDLE])
+  for (let n = 0; n < 40; n++) { high.f[1].y = 1.6; high.f[1].vy = 0; high.f[0].y = 0; high.f[0].vy = 0.1; step(high, [IDLE, IDLE]); assert.ok(!high.events.some(e => e.type === 'hit')) }
+})
+
+/** Bông bắt đầu vận Bão bông, đối thủ ở sát. */
+function storm(foe: CharId, channelled = 0.5): State {
+  const s = duel('bong', foe)
+  step(s, [press(3), IDLE])
+  run(s, 0.6 + channelled); assert.ok(isChanneling(s.f[0]))
+  s.f[1].x = s.f[0].x + 1; s.f[1].z = s.f[0].z
+  return s
+}
+
+test('đánh thường không ngắt Bão bông', () => {
+  const s = storm('ta')
+  s.f[1].fx = -1; s.f[0].y = 0.3; s.f[0].vy = 0; s.f[1].y = 0; s.f[1].vy = 0.1
+  const e = [press(0)].flatMap(p => { step(s, [IDLE, p]); return s.events }).concat(run(s, 0.5))
+  assert.ok(e.some(v => v.type === 'cast')); assert.ok(!e.some(v => v.type === 'forced')); assert.ok(isChanneling(s.f[0]))
+})
+
+test('kỹ năng đẩy ép Bão bông bung ngay, đúng một lần, rồi Bông mới văng', () => {
+  const s = storm('loxo', 1)
+  s.f[1].fx = -1
+  step(s, [IDLE, press(1)]); const e = [...s.events, ...run(s, 3)]
+  assert.equal(e.filter(v => v.type === 'forced').length, 1)
+  assert.equal(e.filter(v => v.type === 'strike' && v.who === 0 && v.slot === 3).length, 1)
+  const blast = e.find(v => v.type === 'hit' && v.who === 1)
+  assert.ok(blast?.type === 'hit'); assert.ok(blast.speed > 7 * 0.7 && blast.speed < 7 * 0.85, 'vận khoảng 1/2 thì mạnh khoảng 75%')
+  assert.ok(e.some(v => v.type === 'hit' && v.who === 0))
+})
+
+test('Không thể ngăn cản thì vận tiếp và không bị đẩy', () => {
+  const s = storm('loxo')
+  s.f[0].unstoppable = 5; s.f[1].fx = -1
+  step(s, [IDLE, press(1)]); const e = run(s, 0.4)
+  assert.ok(e.some(v => v.type === 'resist')); assert.ok(isChanneling(s.f[0])); assert.equal(s.f[0].kx, 0)
+})
+
+test('đang gồng Ult mà bị đẩy thì không mất Ult, không tung sớm', () => {
+  const s = duel('ta', 'loxo')
+  s.f[1].fx = -1
+  step(s, [press(3), press(1)])
+  const e = run(s, 0.4); assert.ok(e.some(v => v.type === 'hit' && v.who === 0)); assert.equal(s.waves.length, 0)
+  run(s, 0.3); assert.equal(s.waves.length, 1)
+})
+
+test('đang văng thì không bắt đầu chiêu mới', () => {
+  const s = createState('bong', 'loxo')
+  s.f[0].launched = true; s.f[0].kx = 5
+  assert.ok(!run(s, 0.3, press(1)).some(e => e.type === 'cast' && e.who === 0))
+})
+
+test('hai người cùng tung chiêu trong một bước: kết quả đối xứng', () => {
+  for (const slot of [0, 1, 2, 3] as const) for (const id of IDS) {
+    const s = duel(id, id)
+    s.f[0].x = 8; s.f[1].x = 9; s.f[1].fx = -1
+    step(s, [press(slot), press(slot)])
+    for (let n = 0; n < 240; n++) step(s, [IDLE, IDLE])
+    near(s.f[0].x - 8.5, 8.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(Math.abs(s.f[0].z - 4.5), Math.abs(s.f[1].z - 4.5), 1e-6) // Lướt mây hất mỗi người sang một bên
+    assert.ok(s.winner === null || s.winner === 'draw')
+  }
+})
+
+test('Động đất: ở cao hơn 1 ô thì né được', () => {
+  for (const high of [true, false]) {
+    const s = duel('ta', 'bong', 3)
+    step(s, [press(3), IDLE])
+    let hit = false
+    for (let n = 0; n < 90; n++) { if (!s.f[1].launched) { s.f[1].y = high ? 1.5 : 0.4; s.f[1].vy = 0 } step(s, [IDLE, IDLE]); hit ||= s.events.some(e => e.type === 'hit') }
+    assert.equal(hit, !high)
+  }
+})
+
+test('dự đoán knock out khớp với kết quả thật', () => {
+  let falls = 0
+  for (const id of IDS) for (let v = 1; v <= 14; v++) {
+    const s = createState('loxo', id)
+    s.f[1].x = 9.5; s.f[1].kx = v; s.f[1].launched = true; s.f[0].x = 1.5
+    const predicted = willFall(s, 1)
+    while (s.f[1].launched && !s.f[1].falling) step(s, [IDLE, IDLE])
+    assert.equal(predicted, s.f[1].falling, `${id} ${v}`); falls += Number(predicted)
+  }
+  assert.ok(falls > 0 && falls < 42)
+})
