@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { BUFFER, CHARACTERS, COLS, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, tileAt, type CharId, type Skill, type Slot } from './data.ts'
+import { BUFFER, CHARACTERS, COLS, DIAGONAL_GRACE, GRIP, HEAVY, LEAP_REACH, RECOVER, RIM, ROWS, tileAt, type CharId, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -32,8 +32,11 @@ export type Fighter = {
   /** Vận tốc ngang do bị đẩy. Độ bám chỉ hãm phần này, không hãm phần tự đi. */
   kx: number
   kz: number
+  /** Hướng đang nhìn, luôn là một trong 8 hướng. Chiêu bay theo hướng này. */
   fx: number
   fz: number
+  /** Đã nhả một trong hai phím chéo bao lâu. */
+  turn: number
   /** Đang văng vì kỹ năng: mất điều khiển. */
   launched: boolean
   falling: boolean
@@ -78,7 +81,7 @@ const SIDES = [0, 1] as const
 
 export function createFighter(char: CharId, x: number, z: number, fx: number): Fighter {
   return {
-    char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, kx: 0, kz: 0, fx, fz: 0,
+    char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
     act: null, buf: null, unstoppable: 0, heavy: 0, airborne: false,
@@ -113,8 +116,7 @@ function control(s: State, i: 0 | 1, input: Input): void {
   if (f.buf && (f.buf.t -= DT) <= 0) f.buf = null
   if (input.press !== null) f.buf = { slot: input.press, t: BUFFER }
   if (f.falling) return
-  const len = Math.hypot(input.mx, input.mz)
-  if (len > 0 && !f.launched) { f.fx = input.mx / len; f.fz = input.mz / len }
+  if (!f.launched) face(f, input)
   if (!f.buf || f.act || f.launched || f.cds[f.buf.slot] > 1e-9) return
 
   const { slot } = f.buf
@@ -122,20 +124,28 @@ function control(s: State, i: 0 | 1, input: Input): void {
   f.buf = null
   f.cds[slot] = skill.cd
   const o = s.f[other(i)]
-  const [dx, dz] = aim(f, o, skill)
-  f.act = { slot, phase: 'windup', t: 0, dx, dz, x0: 0, y0: 0, z0: 0, ...leapTarget(f, o), hit: false }
+  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(f, o), hit: false }
   if (skill.self === 'heavy') f.heavy = skill.windup + 1
   s.events.push({ type: 'cast', who: i, slot })
 }
 
-/** Đánh theo hướng đang nhìn; đối thủ lệch không quá 50 độ thì tự chỉnh vào họ, vì phím chỉ có 8 hướng. */
-function aim(f: Fighter, o: Fighter, skill: Skill): [number, number] {
-  const x = o.x - f.x
-  const z = o.z - f.z
-  const d = Math.hypot(x, z)
-  if (d < 0.01) return [f.fx, f.fz]
-  const near = d < skill.range + 1.5
-  return near && (x * f.fx + z * f.fz) / d > Math.cos((50 * Math.PI) / 180) ? [x / d, z / d] : [f.fx, f.fz]
+/** Hướng gần nhất trong 8 hướng. */
+export function snap8(x: number, z: number): [number, number] {
+  const a = (Math.round(Math.atan2(z, x) / (Math.PI / 4)) * Math.PI) / 4
+  const clean = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v)
+  return [clean(Math.cos(a)), clean(Math.sin(a))]
+}
+
+function face(f: Fighter, input: Input): void {
+  if (Math.hypot(input.mx, input.mz) < 1e-9) return // không giữ phím nào: giữ hướng cũ
+  const [x, z] = snap8(input.mx, input.mz)
+  // Hai ngón hiếm khi nhả phím chéo cùng lúc: chờ một chút rồi mới đổi sang hướng thẳng
+  const easing = f.fx !== 0 && f.fz !== 0 && (x === 0 || z === 0) && x * f.fx + z * f.fz > 0.5
+  f.turn = easing ? f.turn + DT : 0
+  if (easing && f.turn < DIAGONAL_GRACE) return
+  f.turn = 0
+  f.fx = x
+  f.fz = z
 }
 
 function leapTarget(f: Fighter, o: Fighter): { tx: number; tz: number } {
@@ -282,7 +292,7 @@ function runAct(s: State, i: 0 | 1, landed: boolean, hits: Hit[]): void {
       break
     case 'dash':
       if (!act.hit && level && d <= skill.half!) {
-        const side = x * -act.dz + z * act.dx >= 0 ? 1 : -1
+        const side = x * -act.dz + z * act.dx >= -1e-9 ? 1 : -1 // trúng ngay tâm: luôn hất về cùng một bên
         if (skill.sideways) push(-act.dz * side, act.dx * side)
         else push(act.dx, act.dz)
       }

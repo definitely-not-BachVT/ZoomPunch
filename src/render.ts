@@ -44,6 +44,7 @@ export class View {
   private readonly floor: Floor
   private readonly actors: [Actor, Actor]
   private readonly ring: THREE.Mesh
+  private readonly arrows: [THREE.Group, THREE.Group]
   private readonly fx: Fx[] = []
   private readonly live = new THREE.Group()
   private readonly plane: THREE.BufferGeometry
@@ -73,6 +74,7 @@ export class View {
     inner.renderOrder = 7
     this.ring.add(inner)
     this.scene.add(this.ring)
+    this.arrows = [this.arrow('#25a39c', false), this.arrow('#cf3527', true)]
   }
 
   /** Tải và vẽ sẵn mọi hình trước khi vào game, để lần đầu ra chiêu không bị khựng. */
@@ -89,6 +91,21 @@ export class View {
       view.textures.set(path.slice(9, -4), texture)
     }))
     return view
+  }
+
+  /** Mũi tên hướng nằm trên mặt sàn, mũi chỉ về +x. hollow: chỉ có viền, để phân biệt mà không cần nhìn màu. */
+  private arrow(color: string, hollow: boolean): THREE.Group {
+    const tip = (k: number) => [[0.24, 0], [-0.17, -0.25], [-0.07, 0], [-0.17, 0.25]].map(([x, y]) => new THREE.Vector2(x! * k, y! * k))
+    const layer = (k: number) => {
+      const shape = new THREE.Shape(tip(k))
+      if (hollow) shape.holes.push(new THREE.Path(tip(0.5)))
+      return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2)
+    }
+    const group = new THREE.Group()
+    // Lớp dưới nằm trên sàn; lớp trên mờ hơn, để vẫn thấy khi mũi tên khuất sau thân nhân vật
+    for (const [order, opacity] of [[9, 1], [70, 0.6]] as const) group.add(this.flat(layer(1.35), '#2b2a33', order, opacity), this.flat(layer(1), color, order + 0.1, opacity))
+    this.scene.add(group)
+    return group
   }
 
   private flat(geometry: THREE.BufferGeometry, color: string, order: number, opacity: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
@@ -159,6 +176,19 @@ export class View {
       return { x: p.x + (f.x - p.x) * alpha, y: p.y + (f.y - p.y) * alpha, z: p.z + (f.z - p.z) * alpha }
     })
     ;([0, 1] as const).forEach(i => this.drawActor(s.f[i], this.actors[i], at[i]!, i, dt))
+    ;([0, 1] as const).forEach(i => {
+      const f = s.f[i]
+      const g = this.arrows[i]
+      g.visible = !f.falling && !f.launched
+      const dx = f.act?.dx ?? f.fx
+      const dz = f.act?.dz ?? f.fz
+      const far = Math.max(1, 0.8 / this.look.zoom) // nhìn xa thì phóng to để còn thấy
+      const size = far * (f.act?.phase === 'windup' ? 1.45 : 1)
+      const r = 0.88 + 0.25 * (size - 1)
+      g.position.set(at[i]!.x + dx * r, 0, at[i]!.z + dz * r)
+      g.rotation.y = Math.atan2(-dz, dx)
+      g.scale.setScalar(size)
+    })
     this.telegraphs(s, at)
     this.waves(s)
 

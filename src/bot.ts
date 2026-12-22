@@ -1,6 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { COLS, ROWS, tileAt, type Slot } from './data.ts'
-import { skillOf, type Fighter, type Input, type State } from './sim.ts'
+import { skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
@@ -38,8 +38,8 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
     ;[mx, mz] = steer(f, o, random)
     const slot = choose(f, o, random)
     if (slot !== null) {
-      // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút.
-      const a = Math.atan2(o.z - f.z, o.x - f.x) + (random() - 0.5) * 0.6
+      // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút. Luật làm tròn về 8 hướng như người chơi.
+      const a = Math.atan2(o.z - f.z, o.x - f.x) + (random() - 0.5) * 0.4
       mx = Math.cos(a)
       mz = Math.sin(a)
       press = slot
@@ -78,17 +78,20 @@ function choose(f: Fighter, o: Seen, random: () => number): Slot | null {
   const dz = o.z - f.z
   const d = Math.hypot(dx, dz) || 1
   const ready = (slot: Slot) => f.cds[slot] <= 0
+  // Chỉ có 8 hướng: đứng lệch quá thì phần lớn là chờ, đôi khi vẫn đánh liều
+  const [ax, az] = snap8(dx, dz)
+  const lined = (slot: Slot) => Math.abs(dx * az - dz * ax) <= (skillOf(f, slot).half ?? 1) || random() < 0.2
   const outward = edge(o.x + (dx / d) * 2, o.z + (dz / d) * 2) < edge(o.x, o.z)
 
   const ult = skillOf(f, 3)
   if (ready(3) && random() < 0.35) {
     if (ult.kind === 'channel' && d < 1.8) return 3
     if (ult.kind === 'leap' && d < 5) return 3
-    if (ult.kind === 'wave' && d < 7) return 3
+    if (ult.kind === 'wave' && d < 7 && lined(3)) return 3
   }
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)
-    if (!ready(slot) || random() > (outward ? 0.6 : 0.2)) continue
+    if (!ready(slot) || !lined(slot) || random() > (outward ? 0.6 : 0.2)) continue
     if (k.kind === 'dash') {
       const end = k.range + 0.8
       if (d < k.range + 0.3 && tileAt(f.x + (dx / d) * end, f.z + (dz / d) * end) !== undefined) return slot

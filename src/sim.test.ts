@@ -65,6 +65,32 @@ test('tự đi ra ngoài sàn thì rơi và thua', () => {
   assert.equal(s.winner, 1)
 })
 
+test('WASD ra đúng 8 hướng; phím ngược nhau và nhả phím thì giữ hướng cũ', () => {
+  const s = createState('bong', 'ta'), f = s.f[0], h = Math.SQRT1_2
+  const go = (mx: number, mz: number, seconds = 0.1) => { run(s, seconds, { mx, mz, press: null }); return [f.fx, f.fz] as const }
+  for (const [mx, mz] of [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const) {
+    const [x, z] = go(mx, mz), k = mx && mz ? h : 1
+    near(x, mx * k, 1e-9); near(z, mz * k, 1e-9)
+    assert.deepEqual(go(0, 0), [x, z])
+  }
+})
+
+test('nhả hai phím chéo lệch nhau một chút vẫn giữ hướng chéo; giữ tiếp thì đổi', () => {
+  const s = createState('bong', 'ta'), f = s.f[0]
+  run(s, 0.1, { mx: 1, mz: -1, press: null }); run(s, 0.05, { mx: 1, mz: 0, press: null }); run(s, 0.3)
+  assert.ok(f.fx > 0 && f.fz < 0)
+  run(s, 0.1, { mx: 1, mz: 0, press: null }); assert.deepEqual([f.fx, f.fz], [1, 0])
+})
+
+test('chiêu bay đúng hướng đang nhìn, không tự chỉnh vào đối thủ; hướng khóa khi bắt đầu gồng', () => {
+  const s = duel('loxo', 'bong', 1.4)
+  s.f[1].z = 5.6
+  step(s, [press(1, 1, 0), IDLE])
+  assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [1, 0])
+  run(s, 0.1, { mx: 0, mz: -1, press: null })
+  assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [1, 0])
+})
+
 test('một lần gõ một đòn; gõ liên tục không đánh nhanh hơn nhịp', () => {
   for (const id of IDS) {
     const s = duel(id, 'ta')

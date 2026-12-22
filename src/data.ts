@@ -66,7 +66,7 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 0.8, h: 1.6, g: 16, mu: 0.55, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
     skills: [
       { id: 'phuibong', name: 'Phủi bông', desc: 'Thò tay bông ra phủi.', kind: 'melee', interrupt: 'none', cd: 1 / 0.9, windup: 0.15, active: HIT, power: 0.4, angle: 0, range: 1.3, dy: 1 },
-      { id: 'thoibay', name: 'Thổi bay', desc: 'Thổi một luồng gió thẳng 4 ô, đẩy lùi.', kind: 'line', interrupt: 'force', cd: 3, windup: 0.12, active: 0.15, power: 2.3, angle: 10, range: 4, half: 0.6, dy: 1.6 },
+      { id: 'thoibay', name: 'Thổi bay', desc: 'Thổi một luồng gió thẳng 4 ô, đẩy lùi.', kind: 'line', interrupt: 'force', cd: 3, windup: 0.12, active: 0.15, power: 2.3, angle: 10, range: 4, half: 0.75, dy: 1.6 },
       { id: 'luotmay', name: 'Lướt mây', desc: 'Lướt 3 ô, chạm ai thì hất người đó sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.05, active: 0.3, power: 2.6, angle: 20, range: 3, half: 0.75, dy: 1.4, sideways: true },
       { id: 'baobong', name: 'Bão bông', desc: 'Hút đối thủ trong 3 ô suốt 2 giây, rồi thổi bung ra. Trong lúc hút không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 12, windup: 0.6, active: 2, angle: 15, range: 3, dy: 9, speed: 3.2, self: 'unstoppable', early: done => 0.5 + 0.5 * done },
     ],
@@ -76,7 +76,7 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dwell: 0.07, dent: 0.12, dust: 2,
     skills: [
       { id: 'cungdau', name: 'Cụng đầu', desc: 'Gập lò xo rồi bật đầu tới.', kind: 'melee', interrupt: 'none', cd: 1 / 0.75, windup: 0.2, active: HIT, power: 0.5, angle: 0, range: 1.3, dy: 1 },
-      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.12, active: 0.12, power: 2.4, angle: 0, range: 2, half: 0.6, dy: 1 },
+      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.12, active: 0.12, power: 2.4, angle: 0, range: 2, half: 0.75, dy: 1 },
       { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.12, active: 0.12, power: 2.6, angle: 45, range: 1.4, dy: 1, target: 'airborne' },
       { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 11, windup: 0.25, active: 0.35, angle: 20, range: 2, dy: 9, self: 'unstoppable' },
     ],
@@ -103,6 +103,8 @@ export const RIM = 0.4
 export const RECOVER = 1
 /** Gõ sớm chừng này giây vẫn được nhận. */
 export const BUFFER = 0.12
+/** Nhả hai phím chéo lệch nhau dưới chừng này giây vẫn giữ hướng chéo. */
+export const DIAGONAL_GRACE = 0.08
 
 // . ô thường, i ô băng, r ô cao su
 export const ARENA = [
