@@ -47,10 +47,10 @@ let mode: 'menu' | 'play' | 'over' = 'menu'
 let paused = false
 let state: State
 let before: State
-let bots: [ReturnType<typeof createBot> | null, ReturnType<typeof createBot>]
+let bots: (ReturnType<typeof createBot> | null)[] // null: người chơi
 let clock = 0
 let overFor = 0
-let flightStart: ({ x: number; z: number } | null)[] = [null, null]
+let flightStart: ({ x: number; z: number } | null)[] = []
 const held = new Set<string>()
 let queued: Slot | null = null
 let jump = false
@@ -64,14 +64,14 @@ function start(next: 'menu' | 'play'): void {
   state = createState(settings.char, pick(rest))
   before = structuredClone(state)
   const random = rng(Math.floor(Math.random() * 2 ** 31))
-  bots = [next === 'menu' ? createBot(0, random) : null, createBot(1, random)]
+  bots = state.f.map((_, i) => (i === 0 && next !== 'menu' ? null : createBot(i, random)))
   clock = 0
   overFor = 0
-  flightStart = [null, null]
+  flightStart = state.f.map(() => null)
   queued = null
   jump = false
   hold = false
-  view.reset()
+  view.reset(state.f.length)
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
   tags = null
@@ -93,7 +93,7 @@ function readInput(): Input {
 
 function onEvent(e: SimEvent): void {
   view.handle(e, state)
-  const f = state.f[e.who]
+  const f = state.f[e.who]!
   const audible = mode !== 'menu'
   if (e.type === 'land') {
     if (audible) sound.bounce[f.char]()
@@ -128,8 +128,7 @@ function onEvent(e: SimEvent): void {
 
 function tick(): void {
   before = structuredClone(state)
-  const a = bots[0] ? bots[0](state) : mode === 'play' ? readInput() : IDLE
-  step(state, [a, mode === 'over' ? IDLE : bots[1](state)])
+  step(state, bots.map(bot => (mode === 'over' ? IDLE : bot ? bot(state) : readInput())))
   state.events.forEach(onEvent)
   if (mode === 'menu') { if (state.winner !== null && (overFor += DT) > 1.6) start('menu'); return }
   for (const f of state.f) if (isChanneling(f)) { // tiếng hút gió, dồn dập dần
@@ -138,12 +137,12 @@ function tick(): void {
   }
   if (mode === 'play' && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
-    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who].launched)) {
-      // Cả hai cùng sắp rơi thì ưu tiên người chơi
-      const who = willFall(state, 0) ? 0 : willFall(state, 1) ? 1 : null
-      if (who === null) continue
+    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who]!.launched)) {
+      // Nhiều người cùng sắp rơi thì ưu tiên người chơi, luôn đứng đầu danh sách
+      const who = state.f.findIndex((_, i) => willFall(state, i))
+      if (who < 0) continue
       view.focusFall(who)
-      pop('Sắp văng!', state.f[who].x, 2.6, state.f[who].z)
+      pop('Sắp văng!', state.f[who]!.x, 2.6, state.f[who]!.z)
       break
     }
   }

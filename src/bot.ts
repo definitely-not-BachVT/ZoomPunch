@@ -5,7 +5,7 @@ import { escapes, falls, isChanneling, landIn, skillOf, snap8, type Fighter, typ
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
 
-type Seen = { x: number; y: number; z: number; launched: boolean; act: Slot | null; wave: boolean }
+type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; act: Slot | null; wave: boolean }
 
 /** Bộ sinh số ngẫu nhiên có hạt giống (mulberry32), để trận nào cũng chạy lại được. */
 export function rng(seed: number): () => number {
@@ -19,8 +19,8 @@ export function rng(seed: number): () => number {
 
 const edge = (x: number, z: number) => Math.min(x, COLS - x, z, ROWS - z)
 
-export function createBot(me: 0 | 1, random: () => number): (s: State) => Input {
-  const memory: Seen[] = []
+export function createBot(me: number, random: () => number): (s: State) => Input {
+  const memory: Seen[][] = []
   let think = 0
   let mx = 0
   let mz = 0
@@ -30,10 +30,15 @@ export function createBot(me: 0 | 1, random: () => number): (s: State) => Input 
   let saving = false // đang tự cứu: giữ hướng, đừng quay về đối thủ
 
   return s => {
-    const f = s.f[me]
-    const foe = s.f[me === 0 ? 1 : 0]
-    memory.push({ x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, act: foe.act?.phase === 'windup' ? foe.act.slot : null, wave: s.waves.some(w => w.owner !== me) })
-    const o = memory.length > DELAY ? memory.shift()! : memory[0]!
+    const f = s.f[me]!
+    const wave = s.waves.some(w => w.owner !== me)
+    memory.push(s.f.filter(foe => foe !== f).map(foe => ({
+      x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, act: foe.act?.phase === 'windup' ? foe.act.slot : null, wave,
+    })))
+    const seen = memory.length > DELAY ? memory.shift()! : memory[0]!
+    // Nhắm người gần nhất còn trên sàn
+    const range = (o: Seen) => (o.falling ? 1e6 : 0) + Math.hypot(o.x - f.x, o.z - f.z)
+    const o = seen.reduce((best, foe) => (range(foe) < range(best) ? foe : best))
     if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
     if (f.act?.phase === 'windup' && !saving) { // đang diễn thì vẫn ngắm theo đối thủ

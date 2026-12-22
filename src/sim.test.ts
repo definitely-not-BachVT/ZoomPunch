@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CHARACTERS, COLS, type CharId, type Slot, STUN } from './data.ts'
+import { createBot, rng } from './bot.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
@@ -378,4 +379,52 @@ test('chiêu cơ bản vẫn đẩy được người lái ngược', () => {
     for (let n = 0; n < 400 && s.f[1].launched; n++) { step(s, [IDLE, { mx: -1, mz: 0, press: null }]); far = Math.max(far, s.f[1].x) }
     assert.ok(far - 4 > (to === 'ta' ? 0.4 : 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
   }
+})
+
+// ---------- nhiều người
+/** Người 0 đứng ở (8,5; 4,5) nhìn sang phải; những người khác đứng cách đó [x, z] ô. */
+function crowd(char: CharId, ...at: [number, number][]): State {
+  const s = createState(char, 'loxo', ...at.slice(1).map((): CharId => 'loxo'))
+  Object.assign(s.f[0], { x: 8.5, z: 4.5, fx: 1, fz: 0, cds: [0, 0, 0, 0] })
+  at.forEach(([x, z], n) => Object.assign(s.f[n + 1]!, { x: 8.5 + x, z: 4.5 + z }))
+  return s
+}
+const idle = (s: State) => s.f.map(() => IDLE)
+/** Ai trúng đòn, theo thứ tự số người, sau chừng này giây. */
+function victims(s: State, slot: Slot, seconds: number): number[] {
+  const got: number[] = []
+  for (let n = 0; n < seconds / DT; n++) {
+    step(s, [n === 0 ? press(slot) : IDLE, ...idle(s).slice(1)])
+    for (const e of s.events) if (e.type === 'hit') { assert.equal(e.by, 0); got.push(e.who) }
+  }
+  return got.sort()
+}
+
+test('nhiều người: một chiêu trúng mọi người trong vùng, mỗi người một lần', () => {
+  assert.deepEqual(victims(crowd('bong', [2, 0], [4, 0.5], [2, 3]), 1, 1), [1, 2]) // đại bác xuyên qua, bỏ người đứng ngoài
+  assert.deepEqual(victims(crowd('bong', [1.5, 0.3], [3, -0.3], [-2, 0]), 2, 1), [1, 2]) // lướt qua hai người
+  assert.deepEqual(victims(crowd('loxo', [1, 0], [2, 0], [-3.5, 0]), 3, 1.2), [1, 2]) // siêu nảy giáng xuống người gần nhất, lan sang người cạnh
+  const quake = crowd('ta', [2, 0], [5, 1], [3, -3])
+  for (const f of quake.f) f.char = 'ta' // nảy thấp, không né được sóng
+  assert.deepEqual(victims(quake, 3, 1.6), [1, 2]) // sóng chạy qua người đầu vẫn tới người sau
+})
+
+test('nhiều người: chỉ còn một người trên sàn mới thắng, rơi hết cùng lúc thì hòa', () => {
+  const s = createState('bong', 'loxo', 'ta', 'loxo')
+  const drop = (...who: number[]) => { for (const i of who) Object.assign(s.f[i]!, { x: -3, y: 0.01, vy: -1 }); for (let n = 0; n < 5; n++) step(s, idle(s)) }
+  drop(1); assert.equal(s.winner, null)
+  drop(0, 3); assert.equal(s.winner, 2)
+  const d = createState('bong', 'loxo', 'ta')
+  for (const f of d.f) Object.assign(f, { x: -3, y: 0.01, vy: -1 })
+  for (let n = 0; n < 5; n++) step(d, idle(d))
+  assert.equal(d.winner, 'draw')
+})
+
+test('nhiều người: bốn máy đấu với nhau tới khi còn một, chạy lại ra đúng kết quả cũ', () => {
+  const play = (seed: number) => {
+    const s = createState('bong', 'loxo', 'ta', 'bong'), random = rng(seed), bots = s.f.map((_, i) => createBot(i, random))
+    while (s.winner === null && s.t < 120) step(s, bots.map(b => b(s)))
+    return `${s.winner} ${s.t.toFixed(3)}`
+  }
+  for (const seed of [1, 2, 3]) { assert.equal(play(seed), play(seed)); assert.ok(!play(seed).startsWith('null')) }
 })

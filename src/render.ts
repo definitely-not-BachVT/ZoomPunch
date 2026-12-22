@@ -81,10 +81,10 @@ export class View {
   private readonly camera = new THREE.PerspectiveCamera(28, 1, 1, 80)
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly floor: Floor
-  private readonly actors: [Actor, Actor]
+  private readonly actors: Actor[] = []
   private readonly ring: THREE.Mesh
   private readonly beat: THREE.MeshBasicMaterial
-  private readonly arrows: [THREE.Group, THREE.Group]
+  private readonly arrows: THREE.Group[] = []
   private readonly fx: Fx[] = []
   private readonly live = new THREE.Group()
   private readonly plane: THREE.BufferGeometry
@@ -92,7 +92,7 @@ export class View {
   private readonly dustPlane: THREE.BufferGeometry
   private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
   private readonly look = { x: COLS / 2, z: ROWS / 2, zoom: 1 }
-  private focus: { who: 0 | 1; left: number } | null = null
+  private focus: { who: number; left: number } | null = null
   private shake = 0
 
   private constructor(canvas: HTMLCanvasElement) {
@@ -109,7 +109,6 @@ export class View {
     under.position.set(COLS / 2, -1.6, ROWS + 0.6)
     this.scene.add(under, this.floor.group, this.live)
 
-    this.actors = [this.actor(), this.actor()]
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2b2a33', ...overlay }))
     this.beat = new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay })
     const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), this.beat)
@@ -117,7 +116,6 @@ export class View {
     inner.renderOrder = 7
     this.ring.add(inner)
     this.scene.add(this.ring)
-    this.arrows = [this.arrow('#25a39c', false), this.arrow('#cf3527', true)]
   }
 
   /** Tải và vẽ sẵn mọi hình trước khi vào game, để lần đầu ra chiêu không bị khựng. */
@@ -166,7 +164,13 @@ export class View {
     return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e' }
   }
 
-  reset(): void {
+  /** Bắt đầu trận mới với chừng này người. */
+  reset(count = 2): void {
+    while (this.actors.length < count) {
+      this.arrows.push(this.actors.length === 0 ? this.arrow('#25a39c', false) : this.arrow('#cf3527', true))
+      this.actors.push(this.actor())
+    }
+    this.actors.forEach((a, i) => { for (const m of [a.mesh, a.arm, a.shadow, this.arrows[i]!]) m.visible = i < count })
     this.focus = null
     this.shake = 0
     for (const f of this.fx.splice(0)) this.drop(f)
@@ -180,15 +184,15 @@ export class View {
   }
 
   /** Lia tới người chắc chắn sắp rơi. */
-  focusFall(who: 0 | 1): void {
+  focusFall(who: number): void {
     if (this.focusOn && !this.reduced) this.focus = { who, left: 2.5 }
   }
   get focusing(): boolean { return this.focus !== null }
 
   handle(e: SimEvent, s: State): void {
     if (e.type === 'fall') { if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2); return }
-    const f = s.f[e.who]
-    const a = this.actors[e.who]
+    const f = s.f[e.who]!
+    const a = this.actors[e.who]!
     const c = CHARACTERS[f.char]
     if (e.type === 'land') {
       a.since = 0
@@ -205,7 +209,7 @@ export class View {
       a.pose = e.slot
       a.dir = [e.dx, e.dz]
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
-      if (skill.recoil) { this.airRings(e, s.f[e.who].y, skill.range); this.shake = Math.max(this.shake, 0.6) }
+      if (skill.recoil) { this.airRings(e, f.y, skill.range); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
       if (skill.kind === 'landing' || skill.kind === 'leap' || skill.kind === 'wave') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
@@ -215,18 +219,16 @@ export class View {
     }
   }
 
-  render(s: State, prev: State, alpha: number, dt: number, player: 0 | 1 | null): void {
+  render(s: State, prev: State, alpha: number, dt: number, player: number | null): void {
     for (const m of [...this.live.children] as THREE.Mesh[]) this.free(m)
     this.live.clear()
-    const at = ([0, 1] as const).map(i => {
-      const p = prev.f[i]
-      const f = s.f[i]
+    const at = s.f.map((f, i) => {
+      const p = prev.f[i]!
       return { x: p.x + (f.x - p.x) * alpha, y: p.y + (f.y - p.y) * alpha, z: p.z + (f.z - p.z) * alpha }
     })
-    ;([0, 1] as const).forEach(i => this.drawActor(s.f[i], this.actors[i], at[i]!, i, dt))
-    ;([0, 1] as const).forEach(i => {
-      const f = s.f[i]
-      const g = this.arrows[i]
+    s.f.forEach((f, i) => this.drawActor(f, this.actors[i]!, at[i]!, i, dt))
+    s.f.forEach((f, i) => {
+      const g = this.arrows[i]!
       g.visible = !f.falling && !f.stun
       const dx = f.act?.dx ?? f.fx
       const dz = f.act?.dz ?? f.fz
@@ -240,7 +242,7 @@ export class View {
     this.telegraphs(s, at)
     this.waves(s)
 
-    const me = player === null ? null : s.f[player]
+    const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
@@ -251,7 +253,7 @@ export class View {
       // Đường đi tới lúc đáp: phần tự lái cộng phần bị đẩy; lúc lún vào bạt thì phần bị đẩy tạm dừng
       const drift = (n: 'x' | 'z') => {
         const k = n === 'x' ? me.kx : me.kz
-        const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player][n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
+        const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player]![n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
         return v * left + k * air
       }
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
@@ -351,8 +353,7 @@ export class View {
 
   /** Vùng sắp trúng hiện trên sàn lúc diễn và đầy dần tới khi ra đòn: của bạn màu xanh dương, của máy màu đỏ. */
   private telegraphs(s: State, at: { x: number; y: number; z: number }[]): void {
-    ;([0, 1] as const).forEach(i => {
-      const f = s.f[i]
+    s.f.forEach((f, i) => {
       const act = f.act
       if (!act) return
       const skill = skillOf(f, act.slot)
@@ -517,7 +518,7 @@ export class View {
     }
   }
 
-  private moveCamera(at: { x: number; y: number; z: number }[], player: 0 | 1 | null, dt: number): void {
+  private moveCamera(at: { x: number; y: number; z: number }[], player: number | null, dt: number): void {
     let { zoom } = this
     // Dưới 1 lần thì nhìn giữa sàn; trên 1 lần thì đi theo người chơi
     let x = COLS / 2
