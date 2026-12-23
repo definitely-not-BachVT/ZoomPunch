@@ -1058,6 +1058,12 @@ export class View {
     }
   }
 
+  /** Một ô dài bao nhiêu điểm ảnh ở mức nhìn 1. Màn hình dọc thì không cố nhét cả sàn, chỉ thấy khoảng 10 ô rồi đi theo người chơi. */
+  private unit(): number {
+    const { x: w, y: h } = this.size
+    return w < h ? Math.min(w / 10, h / 14) : Math.min(w / 21.3, h / 12)
+  }
+
   private moveCamera(at: { x: number; y: number; z: number }[], players: number, away: boolean, dt: number): void {
     const { cols, rows } = MODES[this.mode]
     const { x: w, y: h } = this.size
@@ -1065,17 +1071,20 @@ export class View {
     // Dưới 1 lần thì nhìn giữa sàn; trên 1 lần thì đi theo người chơi
     let x = cols / 2
     let z = rows / 2 + 0.6
-    if (players && this.mode === 'deathmatch') {
-      zoom *= 1.13
+    const tall = w < h
+    if (players === 1 && (this.mode === 'deathmatch' || tall)) {
+      if (!tall) zoom *= 1.13
       // Sàn rộng hơn màn hình: đi theo người chơi nhưng không ra quá mép sàn; rơi rồi thì đứng yên chờ hồi sinh
-      const tile = Math.min(w / 21.3, h / 12) * zoom
+      const tile = this.unit() * zoom
       const follow = (p: number, mid: number, half: number) => mid + Math.max(-1, Math.min(1, (p - mid) / Math.max(1e-6, half))) * Math.max(0, half)
-      x = away ? this.look.x : follow(at[0]!.x, x, cols / 2 + 2.5 - w / 2 / tile)
+      // 1 đấu 1 trên màn hình dọc: ngả một phần về phía đối thủ để thấy họ
+      const lean = tall && this.mode === 'duel' ? Math.max(-2.5, Math.min(2.5, (at[1]!.x - at[0]!.x) * 0.5)) : 0
+      x = away ? this.look.x : follow(at[0]!.x + lean, x, cols / 2 + 2.5 - w / 2 / tile)
       z = away ? this.look.z : follow(at[0]!.z, z, rows / 2 + 2.5 - h / 2 / tile / Math.sin(PITCH))
     } else if (players === 2 && zoom > 1) {
       // Chung màn hình: nhìn vào giữa hai người, phóng to tới mức cả hai còn trong khung
       const [a, b] = at as [(typeof at)[0], (typeof at)[0]]
-      const unit = Math.min(w / 21.3, h / 12)
+      const unit = this.unit()
       zoom = Math.max(1, Math.min(zoom, w / unit / (Math.abs(a.x - b.x) + 6), h / unit / (Math.abs(a.z - b.z) * Math.sin(PITCH) + 7)))
       const k = Math.min(1, (zoom - 1) / 0.6)
       x += ((a.x + b.x) / 2 - x) * k
@@ -1101,7 +1110,7 @@ export class View {
     this.shake = Math.max(0, this.shake - dt * 4)
     const jolt = this.reduced ? 0 : this.shake * 0.09 * Math.sin(this.shake * 40)
     // Đổi tiêu cự thay vì lùi máy quay, nên phối cảnh giống nhau ở mọi mức nhìn
-    const px = Math.min(w / 21.3, h / 12) * this.look.zoom
+    const px = this.unit() * this.look.zoom
     this.camera.fov = (2 * Math.atan(h / 2 / (px * DISTANCE)) * 180) / Math.PI
     this.camera.position.set(this.look.x, Math.sin(PITCH) * DISTANCE + jolt, this.look.z + Math.cos(PITCH) * DISTANCE)
     this.camera.rotation.set(-PITCH, 0, 0)

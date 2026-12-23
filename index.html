@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Nảy không ngừng, canh đúng nhịp, đẩy đối thủ văng khỏi sàn.">
 <title>ProPunch</title>
 <link rel="icon" href="/src/assets/loxo-face.svg" type="image/svg+xml">
@@ -21,7 +21,7 @@
   <fieldset id="modes"><legend class="hidden">Chọn chế độ</legend>
     <label class="choice"><input class="hidden" type="radio" name="match" value="duel"><span><span class="name">1 đấu 1</span><small>Đẩy máy khỏi sàn</small></span></label>
     <label class="choice"><input class="hidden" type="radio" name="match" value="deathmatch"><span><span class="name">Deathmatch</span><small>4 người, 3 phút</small></span></label>
-    <label class="choice"><input class="hidden" type="radio" name="match" value="duo"><span><span class="name">2 người</span><small>Chung một bàn phím, đẩy nhau khỏi sàn</small></span></label>
+    <label class="choice duo-only"><input class="hidden" type="radio" name="match" value="duo"><span><span class="name">2 người</span><small>Chung một bàn phím, đẩy nhau khỏi sàn</small></span></label>
   </fieldset>
   <fieldset id="roster"><legend>Nhân vật của P1</legend></fieldset>
   <fieldset id="roster2"><legend>Nhân vật của P2</legend></fieldset>
@@ -46,6 +46,7 @@
     <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
     <button id="zoom-out" class="round" type="button" aria-label="Nhìn xa hơn"></button>
   </div>
+  <div id="stick" aria-hidden="true"><i></i><b>Kéo để di chuyển</b></div>
   <div id="skills-left" class="skills"></div>
   <div id="skills" class="skills"></div>
   <div id="hint"></div>
@@ -55,7 +56,7 @@
   <h2 id="settings-title">Cài đặt</h2>
   <div class="cards">
     <div class="card">
-      <label class="setting"><span><b>Mức nhìn</b><small>Trong trận, cuộn chuột cũng được.</small></span>
+      <label class="setting"><span><b>Mức nhìn</b><small>Kéo để nhìn gần hoặc xa.</small></span>
         <span class="slider"><input id="set-zoom" type="range" min="0.4" max="2.5" step="0.05"><span><small>Rất xa</small><small>Gần</small></span></span></label>
       <label class="setting"><span><b>Focus khi sắp bị knock out</b><small>Góc nhìn lia tới người sắp văng khỏi sàn.</small></span>
         <input id="set-focus" type="checkbox" role="switch"></label>
@@ -68,7 +69,7 @@
       <label class="setting"><span><b>Âm lượng</b><small>Tiếng nảy, tiếng trúng đòn.</small></span>
         <span class="slider"><input id="set-volume" type="range" min="0" max="1" step="0.05"><span><small>Tắt</small><small>To</small></span></span></label>
     </div>
-    <div class="card">
+    <div class="card keyboard">
       <h3>Phím bấm</h3>
       <dl id="keys"></dl>
     </div>
@@ -85,12 +86,12 @@
     <div class="card">
       <ul>
         <li>Nhân vật tự nảy. Bạn chỉ lái hướng bay, ô vàng là chỗ sắp đáp.</li>
-        <li>Bấm phím cách đúng lúc chạm sàn để nảy cao, bay nhanh, và chiêu tung ra trong cú nảy đó đẩy mạnh hơn. Mỗi cú nảy chỉ được bấm một lần.</li>
+        <li>Bấm Nhún (phím cách) đúng lúc chạm sàn để nảy cao, bay nhanh, và chiêu tung ra trong cú nảy đó đẩy mạnh hơn. Mỗi cú nảy chỉ được bấm một lần.</li>
         <li>Đáp ra ngoài sàn là thua. Trong Deathmatch thì hồi sinh sau 2 giây.</li>
-        <li>Mỗi lần gõ phím là một đòn. Nhân vật diễn xong mới ra đòn, lúc đó vẫn xoay hướng được.</li>
+        <li>Mỗi lần bấm là một đòn. Nhân vật diễn xong mới ra đòn, lúc đó vẫn xoay hướng được.</li>
         <li>Combo: đánh thường làm đối thủ đi chậm lại. Trúng thêm kỹ năng khi họ còn đang văng thì đẩy mạnh hơn.</li>
         <li>Trúng kỹ năng chỉ choáng chốc lát. Còn đang văng vẫn lái ngược lại, nhún hoặc lướt vào sàn để tự cứu.</li>
-        <li>Hai người một máy: P1 màu xanh dương, P2 màu tím. Phím của từng người có trong Cài đặt.</li>
+        <li class="duo-only">Hai người một máy: P1 màu xanh dương, P2 màu tím. Phím của từng người có trong Cài đặt.</li>
         <li>Ô băng trơn nên văng xa hơn, ô cao su bám nên dừng sớm.</li>
         <li>Ult phải chờ 20 giây đầu trận, Deathmatch chờ 12 giây. Vùng đỏ trên sàn là chỗ máy sắp đánh, vùng xanh dương là của bạn.</li>
       </ul>

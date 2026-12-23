@@ -36,6 +36,9 @@ if (!IDS.includes(settings.char)) settings.char = 'loxo'
 if (!IDS.includes(settings.char2)) settings.char2 = 'bong'
 if (settings.match !== 'duo' && !Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
 
+// Máy mà ngón tay là cách bấm chính thì không có bàn phím chung cho hai người
+if (settings.match === 'duo' && matchMedia('(pointer: coarse)').matches) settings.match = 'duel'
+
 const isDuo = () => settings.match === 'duo'
 const pads = () => (isDuo() ? DUO : [SOLO])
 /** Người chơi này trên màn hình gọi là gì. */
@@ -71,7 +74,9 @@ let flightStart: ({ x: number; z: number } | null)[] = []
 let humans = 0 // mấy người đầu danh sách là người chơi
 /** Phím từng người đang bấm. hold: đang giữ phím hoặc nút Ult. */
 const hands = [0, 1].map(() => ({ held: new Set<string>(), queued: null as Slot | null, jump: false, hold: false }))
-const letGo = () => { for (const h of hands) { h.held.clear(); h.hold = false } }
+/** Hướng đang kéo cần điều khiển cảm ứng, dài 0 hoặc 1. */
+const stick = { mx: 0, mz: 0 }
+const letGo = () => { for (const h of hands) { h.held.clear(); h.hold = false }; stick.mx = stick.mz = 0 }
 let view: View
 
 function start(next: 'menu' | 'play'): void {
@@ -96,6 +101,7 @@ function start(next: 'menu' | 'play'): void {
   for (const h of hands) { h.queued = null; h.jump = false }
   view.reset(state, isDuo())
   view.shift = next === 'menu' ? 0.28 : 0
+  document.body.classList.toggle('home', next === 'menu')
   $('pops').replaceChildren()
   tags = null
   resetScreen()
@@ -113,6 +119,7 @@ function readInput(i: number): Input {
   let mx = 0
   let mz = 0
   for (const code of h.held) { mx += moves[code]![0]; mz += moves[code]![1] }
+  if (i === 0) { mx += stick.mx; mz += stick.mz }
   const input = { mx, mz, press: h.queued, jump: h.jump, hold: h.hold }
   h.queued = null
   h.jump = false
@@ -305,6 +312,16 @@ function buildHud(): void {
   const rows = isDuo() ? [$('skills-left'), $('skills')] : [$('skills')]
   $('skills-left').replaceChildren()
   $('skills').replaceChildren()
+  // Nút đánh thường và nhún chỉ hiện trên máy cảm ứng
+  const extra = ([['nhun', 'Nhún', () => { hands[0]!.jump = true }], ['danh', 'Đánh', () => { hands[0]!.queued = 0 }]] as const).map(([name, label, run]) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = `skill finger ${name}`
+    button.innerHTML = `<span class="disc">${icon(name, 40)}</span><span class="label">${label}</span>`
+    button.addEventListener('pointerdown', e => { e.preventDefault(); run() })
+    button.addEventListener('click', e => { if (e.detail === 0) run() })
+    return button
+  })
   $('hint').innerHTML = pads().map(p => `<p>${p.go.map(k => `<kbd>${k}</kbd>`).join('')} di chuyển <kbd>${p.letters[0]}</kbd> đánh thường <kbd>${p.hop}</kbd> nhún</p>`).join('')
   skillViews = pads().flatMap(({ letters }, who) => ([1, 2, 3] as const).map(slot => {
     const skill = skillOf(state.f[who]!, slot)
@@ -316,11 +333,14 @@ function buildHud(): void {
     button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
     button.setAttribute('aria-keyshortcuts', letters[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
-    button.addEventListener('pointerdown', e => { e.preventDefault(); h.queued = slot; if (slot === 3) h.hold = true })
+    button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); h.queued = slot; if (slot === 3) h.hold = true })
+    // Chỉ ngón đang giữ chính nút này nhấc lên mới tính là thả; ngón lái nhấc lên thì không
+    if (slot === 3) button.addEventListener('lostpointercapture', () => { h.hold = false })
     button.addEventListener('click', e => { if (e.detail === 0) h.queued = slot })
     rows[who]!.append(button)
     return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
   }))
+  $('skills').append(...extra)
 }
 
 /** Bảng báo biến cố: nền vàng đếm ngược lúc sắp tới, nền giấy lúc đang diễn ra. */
@@ -386,7 +406,7 @@ function keysHtml(): string {
 function skillsHtml(id: CharId, letters: string[], who: string): string {
   const c = CHARACTERS[id]
   return `<h3>${who}${c.name}</h3>` + c.skills.map((s, n) =>
-    `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? letters[0] : icon(s.id, 26)}</span><div><b>${s.name} (${letters[n]})</b><small>${s.desc}</small></div></div>`).join('')
+    `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${icon(n === 0 ? 'danh' : s.id, 26)}</span><div><b>${s.name}<span class="key"> (${letters[n]})</span></b><small>${s.desc}</small></div></div>`).join('')
 }
 
 function showHow(): void {
@@ -396,6 +416,46 @@ function showHow(): void {
     `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
   $('how-points').innerHTML = pointsHtml()
   $<HTMLDialogElement>('how').showModal()
+}
+
+/** Cần điều khiển: chạm đâu trong vùng trái thì tâm nằm ở đó, kéo quá tâm một chút là đi hết tốc độ như bấm phím. */
+function wireStick(): void {
+  const zone = $('stick')
+  const base = zone.querySelector('i')!
+  const REACH = 44
+  let finger: number | null = null
+  let x0 = 0
+  let y0 = 0
+  const steer = (e: PointerEvent) => {
+    const x = e.clientX - x0
+    const y = e.clientY - y0
+    const d = Math.hypot(x, y)
+    const on = d > 12
+    stick.mx = on ? x / d : 0
+    stick.mz = on ? y / d : 0
+    const k = Math.min(1, REACH / Math.max(1, d))
+    base.style.setProperty('--x', `${x * k}px`)
+    base.style.setProperty('--y', `${y * k}px`)
+  }
+  zone.addEventListener('pointerdown', e => {
+    if (finger !== null) return
+    e.preventDefault()
+    finger = e.pointerId
+    zone.setPointerCapture(finger)
+    x0 = e.clientX
+    y0 = e.clientY
+    const box = zone.getBoundingClientRect()
+    base.style.left = `${x0 - box.x}px`
+    base.style.top = `${y0 - box.y}px`
+    steer(e)
+  })
+  zone.addEventListener('pointermove', e => { if (e.pointerId === finger) steer(e) })
+  zone.addEventListener('lostpointercapture', e => {
+    if (e.pointerId !== finger) return
+    finger = null
+    stick.mx = stick.mz = 0
+    base.removeAttribute('style')
+  })
 }
 
 function wire(): void {
@@ -447,6 +507,11 @@ function wire(): void {
   $('set-reduced').addEventListener('change', e => { settings.reduced = (e.target as HTMLInputElement).checked; applySettings() })
   $('set-volume').addEventListener('input', e => { settings.volume = Number((e.target as HTMLInputElement).value); applySettings() })
 
+  // Chạm thì hiện nút cảm ứng, gõ phím thì giấu đi: máy tính bảng có bàn phím dùng được cả hai
+  const touch = (on: boolean) => document.body.classList.toggle('touch', on)
+  touch(matchMedia('(pointer: coarse)').matches)
+  addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !isDuo()) touch(true) }, { capture: true })
+
   // Dùng mã phím vật lý, nên bộ gõ tiếng Việt không làm hỏng W A S D
   addEventListener('keydown', e => {
     if (mode !== 'play' || paused || e.ctrlKey || e.metaKey || e.altKey) return
@@ -461,12 +526,13 @@ function wire(): void {
         if (slot === 3) h.hold = true
       }
       else return
+      touch(false)
       e.preventDefault()
     })
   })
   addEventListener('keyup', e => pads().forEach((p, i) => { hands[i]!.held.delete(e.code); if (p.skills[e.code] === 3) hands[i]!.hold = false }))
   addEventListener('blur', letGo)
-  for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => { for (const h of hands) h.hold = false })
+  wireStick()
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
   $('stage').addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'menu') setZoom(settings.zoom * Math.exp(-e.deltaY * 0.0012)) }, { passive: false })
   addEventListener('resize', () => view.resize(innerWidth, innerHeight))
