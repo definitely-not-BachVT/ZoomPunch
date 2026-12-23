@@ -7,9 +7,9 @@ export type Interrupt = 'none' | 'force' | 'cancel'
 
 /**
  * melee: vùng hình quạt trước mặt. line: đường thẳng. dash: lao tới, chạm ai thì trúng.
- * landing: nện ở cú đáp kế tiếp. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. wave: sóng chạy tới mép.
+ * landing: nện ở cú đáp kế tiếp. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
  */
-export type Kind = 'melee' | 'line' | 'dash' | 'landing' | 'leap' | 'channel' | 'wave'
+export type Kind = 'melee' | 'line' | 'dash' | 'landing' | 'leap' | 'channel' | 'spin'
 
 export type Skill = {
   id: string
@@ -26,13 +26,17 @@ export type Skill = {
   /** Góc hất lên, độ. */
   angle: number
   range: number
-  /** Nửa bề rộng (line, dash, wave). */
+  /** Nửa bề rộng (line, dash, spin). */
   half?: number
-  /** Riêng sóng: ai ở cao hơn chừng này thì né được. Mọi chiêu khác không xét độ cao. */
-  duck?: number
+  /** Riêng spin: dải bổ dài chừng này nếu thả ngay, xoay đủ lâu thì dài bằng range. */
+  short?: number
+  /** Riêng spin: từ lúc thả phím tới lúc búa chạm sàn, giây. Hướng đã khóa. */
+  drop?: number
+  /** Riêng spin: búa quét quanh người, mỗi vòng trúng mỗi người một lần, tính như đánh thường. */
+  sweep?: { range: number; power: number; every: number }
   /** Hất sang bên thay vì tới trước. */
   sideways?: boolean
-  /** Tốc độ hút ở rìa (channel) hoặc tốc độ sóng (wave), ô/giây. */
+  /** Tốc độ hút ở rìa (channel), ô/giây. */
   speed?: number
   /** Tốc độ hút ở tâm (channel). */
   core?: number
@@ -40,7 +44,7 @@ export type Skill = {
   rim?: number
   /** Bị giật lùi chừng này ô khi ra đòn. */
   recoil?: number
-  /** Lực khi bung, theo phần đã vận 0–1: thả phím sớm hay bị ép bung đều tính như nhau. Riêng từng chiêu. */
+  /** Lực khi bung hoặc bổ, theo phần đã vận 0–1: thả phím sớm hay bị ép tung đều tính như nhau. Riêng từng chiêu. */
   early?: (done: number) => number
   self?: 'unstoppable' | 'heavy'
   /** Miễn đẩy bao nhiêu giây đầu; không có thì suốt lúc ra chiêu. */
@@ -97,7 +101,7 @@ export const CHARACTERS: Record<CharId, Character> = {
       { id: 'quaixich', name: 'Quai xích', desc: 'Vung quả tạ nhỏ bên hông.', kind: 'melee', interrupt: 'none', cd: 1 / 0.55, windup: 0.35, active: HIT, power: 0.6, angle: 0, range: 1.5 },
       { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.9, angle: 0, range: 2, half: 0.75 },
       { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 2.9, angle: 25, range: 1.7 },
-      { id: 'dongdat', name: 'Động đất', desc: 'Sóng rộng 3 ô chạy tới tận mép. Ai ở cao hơn 1 ô thì né được.', kind: 'wave', interrupt: 'force', cd: ULT_CD, power: 6.5, windup: 0.6, active: 0.1, angle: 15, range: 20, half: 1.5, duck: 1, speed: 9, self: 'heavy' },
+      { id: 'buaxoay', name: 'Búa Xoay', desc: 'Giữ phím để xoay búa, gạt người đứng sát ra. Thả ra là búa khổng lồ bổ xuống một dải rộng 3 ô. Xoay càng lâu (tối đa 3 giây) thì dải càng dài và đẩy càng mạnh. Bước ngang để né.', kind: 'spin', interrupt: 'force', cd: ULT_CD, power: 7.5, windup: 0.4, active: 3, angle: 15, range: 9, short: 4, half: 1.5, drop: 0.5, sweep: { range: 1.8, power: 0.7, every: 0.5 }, self: 'heavy', early: done => (5 + 2.5 * done) / 7.5 },
     ],
   },
 }

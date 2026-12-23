@@ -284,8 +284,8 @@ test('đang gồng Ult mà bị đẩy thì không mất Ult, không tung sớm'
   const s = duel('ta', 'loxo')
   s.f[1].fx = -1
   step(s, [press(3), press(1)])
-  const e = run(s, 0.4); assert.ok(e.some(v => v.type === 'hit' && v.who === 0)); assert.equal(s.waves.length, 0)
-  run(s, 0.3); assert.equal(s.waves.length, 1)
+  const e = run(s, 0.35, HOLD); assert.ok(e.some(v => v.type === 'hit' && v.who === 0)); assert.equal(s.slams.length, 0)
+  run(s, 0.1, HOLD); assert.ok(isChanneling(s.f[0]))
 })
 
 test('đang choáng thì không bắt đầu chiêu mới, hết choáng thì được dù còn văng', () => {
@@ -307,14 +307,82 @@ test('hai người cùng tung chiêu trong một bước: kết quả đối x�
   }
 })
 
-test('Động đất: ở cao hơn 1 ô thì né được', () => {
-  for (const high of [true, false]) {
-    const s = duel('ta', 'bong', 3)
-    step(s, [press(3), IDLE])
-    let hit = false
-    for (let n = 0; n < 90; n++) { if (!s.f[1].launched) { s.f[1].y = high ? 1.5 : 0.4; s.f[1].vy = 0 } step(s, [IDLE, IDLE]); hit ||= s.events.some(e => e.type === 'hit') }
-    assert.equal(hit, !high)
+/** Tạ xoay búa chừng này giây, đối thủ bị giữ cách x ô dọc, z ô ngang cho tới lúc búa chạm sàn. */
+function slam(seconds: number, x: number, z = 0, y?: number): { speed: number; at: number } {
+  const s = duel('ta', 'loxo')
+  step(s, [press(3), IDLE])
+  for (let t = 0; t < 6; t += DT) {
+    Object.assign(s.f[1], { x: s.f[0].x + x, z: s.f[0].z + z, kx: 0, kz: 0 }, y === undefined ? {} : { y, vy: 0 })
+    step(s, [t < 0.4 + seconds ? HOLD : IDLE, IDLE])
+    const e = s.events.find(e => e.type === 'hit' && e.slot === 3)
+    if (e?.type === 'hit') return { speed: e.speed, at: s.t }
+    if (s.events.some(e => e.type === 'strike' && e.slot === 3)) return { speed: 0, at: s.t }
   }
+  assert.fail('búa không bổ')
+}
+
+test('Búa Xoay: thả ra thì bổ sau 0,5 giây; quá 3 giây tự bổ', () => {
+  near(slam(1, 3).at, 0.4 + 1 + 0.5, 3 * DT); near(slam(9, 3).at, 0.4 + 3 + 0.5, 3 * DT)
+})
+
+test('Búa Xoay: xoay càng lâu thì đẩy càng mạnh, dải càng dài (4 tới 9 ô)', () => {
+  near(slam(0, 3).speed, 5, 0.1); near(slam(1.5, 3).speed, 6.25, 0.1); near(slam(9, 3).speed, 7.5, 0.01)
+  assert.ok(slam(0, 3.9).speed > 0); assert.equal(slam(0, 4.3).speed, 0)
+  assert.ok(slam(9, 8.9).speed > 0); assert.equal(slam(9, 9.1).speed, 0)
+})
+
+test('Búa Xoay: bước ngang khỏi dải hoặc đứng sau lưng thì né được, nhảy cao thì không', () => {
+  assert.equal(slam(1, 3, 1.6).speed, 0); assert.equal(slam(1, -1).speed, 0)
+  assert.ok(slam(1, 3, 1.4).speed > 0); assert.ok(slam(1, 3, 0, 2).speed > 0)
+})
+
+test('Búa Xoay: thả rồi thì hướng đã khóa, Tạ quay đi búa vẫn bổ chỗ cũ', () => {
+  const s = duel('ta', 'loxo', 3)
+  step(s, [press(3), IDLE]); run(s, 0.6, HOLD); step(s, [IDLE, IDLE])
+  assert.equal(s.slams.length, 1)
+  const e = run(s, 0.6, { ...IDLE, mx: -1 }); assert.ok(e.some(v => v.type === 'hit' && v.who === 1 && v.slot === 3)); assert.ok(s.f[1].kx > 0)
+})
+
+test('Búa Xoay: lúc xoay chỉ gạt nhẹ và làm chậm người đứng sát; Tạ nặng hơn, đi chậm còn 70%', () => {
+  const s = duel('ta', 'bong', 1)
+  step(s, [press(3), IDLE]); const e = run(s, 1, HOLD)
+  assert.ok(e.some(v => v.type === 'hit' && v.who === 1)); assert.ok(e.every(v => v.type !== 'hit' || v.slot === 0))
+  assert.ok(!s.f[1].launched && s.f[1].x > 7.5); assert.ok(s.f[0].heavy > 0)
+  const far = duel('ta', 'bong', 3)
+  step(far, [press(3), IDLE]); assert.ok(!run(far, 1, HOLD).some(v => v.type === 'hit'))
+  const { z } = far.f[0]; run(far, 0.2, { ...HOLD, mz: 1 }); near(far.f[0].z - z, CHARACTERS.ta.speed * 0.7 * 0.2, 0.01)
+  run(far, 0.1); assert.equal(far.f[0].heavy, 0)
+})
+
+test('Búa Xoay: trúng kỹ năng thì phải bổ ngay với lực đang có, đánh thường thì không', () => {
+  for (const slot of [0, 1] as const) {
+    const s = duel('ta', 'loxo', 1)
+    step(s, [press(3), IDLE]); run(s, 1, HOLD)
+    Object.assign(s.f[1], { x: s.f[0].x + 1, z: s.f[0].z, y: s.f[0].y, fx: -1, fz: 0 })
+    step(s, [HOLD, press(slot)]); const e = [...s.events, ...run(s, 0.8, HOLD)]
+    assert.ok(e.some(v => v.type === 'hit' && v.who === 0))
+    assert.equal(e.filter(v => v.type === 'forced').length, slot); assert.equal(e.filter(v => v.type === 'strike' && v.slot === 3).length, slot)
+    assert.equal(isChanneling(s.f[0]), slot === 0)
+  }
+})
+
+test('máy cầm Tạ: xoay búa rồi thả trúng nhiều hơn trượt; máy khác biết bước ngang né', () => {
+  const rate = (dodge: boolean) => {
+    let hit = 0, all = 0
+    for (let g = 0; g < 40; g++) {
+      const random = rng(g + 1), s = createState('ta', 'loxo'), a = createBot(0, random), b = createBot(1, random)
+      s.f[0].cds = [99, 99, 99, 0]
+      while (s.winner === null && s.t < 20) {
+        const foe = b(s); s.f[1].cds.fill(9)
+        step(s, [a(s), dodge ? foe : IDLE])
+        if (s.events.some(e => e.type === 'strike' && e.slot === 3)) { all++; if (s.events.some(e => e.type === 'hit' && e.slot === 3)) hit++; break }
+      }
+    }
+    assert.ok(all >= 38, `chỉ bổ ${all}/40`)
+    return hit / all
+  }
+  const still = rate(false), moving = rate(true)
+  assert.ok(still > 0.9, `đứng yên trúng ${still}`); assert.ok(moving < still - 0.1 && moving > 0.3, `biết né trúng ${moving}`)
 })
 
 test('dự đoán knock out khớp với kết quả thật', () => {
@@ -404,9 +472,7 @@ test('nhiều người: một chiêu trúng mọi người trong vùng, mỗi ng
   assert.deepEqual(victims(crowd('bong', [2, 0], [4, 0.5], [2, 3]), 1, 1), [1, 2]) // đại bác xuyên qua, bỏ người đứng ngoài
   assert.deepEqual(victims(crowd('bong', [1.5, 0.3], [3, -0.3], [-2, 0]), 2, 1), [1, 2]) // lướt qua hai người
   assert.deepEqual(victims(crowd('loxo', [1, 0], [2, 0], [-3.5, 0]), 3, 1.2), [1, 2]) // siêu nảy giáng xuống người gần nhất, lan sang người cạnh
-  const quake = crowd('ta', [2, 0], [5, 1], [3, -3])
-  for (const f of quake.f) f.char = 'ta' // nảy thấp, không né được sóng
-  assert.deepEqual(victims(quake, 3, 1.6), [1, 2]) // sóng chạy qua người đầu vẫn tới người sau
+  assert.deepEqual(victims(crowd('ta', [2, 0], [3.5, 1], [3, -3]), 3, 1.6), [1, 2]) // búa bổ trúng cả hai người trong dải
 })
 
 test('nhiều người: chỉ còn một người trên sàn mới thắng, rơi hết cùng lúc thì hòa', () => {

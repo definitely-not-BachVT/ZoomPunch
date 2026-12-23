@@ -1,11 +1,13 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { MODES, tileAt, type Mode, type Slot } from './data.ts'
-import { escapes, falls, isChanneling, landIn, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { escapes, falls, isChanneling, landIn, laneOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
 
-type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; wave: boolean }
+type Lane = { x: number; z: number; dx: number; dz: number }
+/** lane: dải búa của Tạ sắp bổ, đang đổ xuống thì ưu tiên hơn đang xoay. */
+type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null }
 
 /** Bộ sinh số ngẫu nhiên có hạt giống (mulberry32), để trận nào cũng chạy lại được. */
 export function rng(seed: number): () => number {
@@ -26,6 +28,7 @@ export function createBot(me: number, random: () => number): (s: State) => Input
   let mz = 0
   let press: Slot | null = null
   let miss = 0 // ngắm lệch chừng này radian
+  let patience = 0 // định xoay búa bao lâu
   let jump = false // cú đáp tới có canh nhịp không
   // Có nhiều đối thủ: mỗi máy tự thấy ghét người này hơn người kia, đổi ý sau vài giây, để không dồn hết vào một người
   let taste: number[] = []
@@ -34,9 +37,10 @@ export function createBot(me: number, random: () => number): (s: State) => Input
 
   return s => {
     const f = s.f[me]!
-    const wave = s.waves.some(w => w.owner !== me)
+    const slam = s.slams.find(w => w.owner !== me && Math.hypot(w.x - f.x, w.z - f.z) < w.length + 1)
     memory.push(s.f.filter(foe => foe !== f).map(foe => ({
-      x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, shield: foe.shield > 0, act: foe.act?.phase === 'windup' ? foe.act.slot : null, wave,
+      x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, shield: foe.shield > 0, act: foe.act?.phase === 'windup' ? foe.act.slot : null,
+      lane: slam ? { ...slam } : isSpinning(foe) ? { x: foe.x, z: foe.z, dx: foe.act!.dx, dz: foe.act!.dz } : null,
     })))
     const seen = memory.length > DELAY ? memory.shift()! : memory[0]!
     if (seen.length > 1 && --moody <= 0) {
@@ -50,15 +54,18 @@ export function createBot(me: number, random: () => number): (s: State) => Input
     const o = seen[costs.indexOf(Math.min(...costs))]!
     if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
-    if (f.act?.phase === 'windup' && !saving) { // đang diễn thì vẫn ngắm theo đối thủ
+    const spinning = isSpinning(f)
+    if ((f.act?.phase === 'windup' || spinning) && !saving) { // đang diễn thì vẫn ngắm theo đối thủ
       const a = Math.atan2(o.z - f.z, o.x - f.x) + miss
       mx = Math.cos(a)
       mz = Math.sin(a)
+      // Đang xoay mà gần đối thủ hoặc gần mép thì chỉ nhích để xoay hướng, đừng đi quá đà
+      if (spinning && (Math.hypot(o.x - f.x, o.z - f.z) < 1.5 || edge(s.mode, f.x + mx, f.z + mz) < 1)) { mx *= 0.1; mz *= 0.1 }
     }
     // Vận chiêu: giữ tới khi đủ mạnh, đối thủ sắp thoát ra hoặc sắp đánh trúng mình
     const far = Math.hypot(o.x - f.x, o.z - f.z)
     const t = isChanneling(f) ? f.act!.t : 0
-    const hold = !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
+    const hold = spinning ? !(aimed(f, o) && (t > patience || o.act === 1 || o.act === 2)) : !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
     if (--think > 0) return { mx, mz, press: null, jump: tap, hold }
     think = 6 + Math.floor(random() * 9)
 
@@ -71,7 +78,7 @@ export function createBot(me: number, random: () => number): (s: State) => Input
       return { mx, mz, press: random() < 0.6 ? escapes(f)[0] ?? null : null, jump: tap, hold }
     }
     if (!f.act) saving = false
-    if (f.act?.phase !== 'windup') [mx, mz] = steer(s.mode, f, o, random)
+    if (f.act?.phase !== 'windup' && !spinning) [mx, mz] = steer(s.mode, f, o, random)
     const slot = choose(s.mode, f, o, random)
     if (slot !== null) {
       // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút. Luật làm tròn về 8 hướng như người chơi.
@@ -80,21 +87,41 @@ export function createBot(me: number, random: () => number): (s: State) => Input
       mx = Math.cos(a)
       mz = Math.sin(a)
       press = slot
+      if (skillOf(f, slot).kind === 'spin') patience = 0.5 + random() * 2
     }
     return { mx, mz, press, jump: tap, hold }
   }
 }
 
+const isSpinning = (f: Fighter) => isChanneling(f) && skillOf(f, f.act!.slot).kind === 'spin'
+
+/** Đối thủ đang nằm trong dải búa, chừa một ít để họ bước ngang không kịp. */
+function aimed(f: Fighter, o: Seen): boolean {
+  const act = f.act!
+  const x = o.x - f.x
+  const z = o.z - f.z
+  const along = x * act.dx + z * act.dz
+  const skill = skillOf(f, act.slot)
+  return along > 0 && along < laneOf(skill, act) - 0.5 && Math.abs(x * act.dz - z * act.dx) < skill.half! * 0.6
+}
+
 function steer(mode: Mode, f: Fighter, o: Seen, random: () => number): [number, number] {
   const { cols, rows } = MODES[mode]
   // Đang có Ult nhắm vào mình: phần lớn là né, đôi khi quên.
-  const danger = o.act === 3 || o.wave
+  const danger = o.act === 3 || o.lane
   const d = Math.hypot(o.x - f.x, o.z - f.z)
   let x: number
   let z: number
   if (danger && random() < 0.75) {
-    x = -(o.z - f.z) || 1
-    z = o.x - f.x
+    const w = o.lane
+    if (w) { // bước ngang ra khỏi dải, về phía đang lệch sẵn
+      const side = (f.x - w.x) * -w.dz + (f.z - w.z) * w.dx >= 0 ? 1 : -1
+      x = -w.dz * side * d
+      z = w.dx * side * d
+    } else {
+      x = -(o.z - f.z) || 1
+      z = o.x - f.x
+    }
     if (edge(mode, f.x + (x / d) * 2, f.z + (z / d) * 2) < 1) { x = -x; z = -z }
   } else {
     // Đứng phía giữa sàn so với đối thủ, để đòn đẩy họ ra ngoài.
@@ -125,7 +152,7 @@ function choose(mode: Mode, f: Fighter, o: Seen, random: () => number): Slot | n
   if (ready(3) && random() < 0.35) {
     if (ult.kind === 'channel' && d < 2.6) return 3
     if (ult.kind === 'leap' && d < 5) return 3
-    if (ult.kind === 'wave' && d < 7 && lined(3)) return 3
+    if (ult.kind === 'spin' && d < 5) return 3
   }
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)

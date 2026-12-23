@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { CHARACTERS, MODES, TIMED, tileAt, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
-import { isChanneling, landIn, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
+import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
@@ -246,7 +246,7 @@ export class View {
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
       if (skill.recoil) { this.airRings(e, f.y, skill.range); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
-      if (skill.kind === 'landing' || skill.kind === 'leap' || skill.kind === 'wave') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
+      if (skill.kind === 'landing' || skill.kind === 'leap' || skill.kind === 'spin') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
       this.burst(f, e.timed)
       a.trailColor = e.slot === 3 ? '#cf3527' : '#f5b82e'
@@ -280,7 +280,7 @@ export class View {
     })
     for (let i = s.f.length; i < this.rings.length; i++) this.rings[i]!.visible = false
     this.telegraphs(s, at, player)
-    this.waves(s)
+    this.slams(s)
 
     const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
@@ -429,11 +429,12 @@ export class View {
         this.live.add(m)
       }
       if (skill.half !== undefined) {
-        const long = skill.range + (skill.kind === 'dash' ? skill.half : 0)
+        const long = skill.kind === 'spin' ? laneOf(skill, act) : skill.range + (skill.kind === 'dash' ? skill.half : 0)
         const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
         put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
         put(strip(long, 0), color, 5, 0.3, 1)
-        put(strip(long * k, 0), color, 5.1, 0.4, 1)
+        if (channel) put(new THREE.RingGeometry(skill.sweep!.range - 0.12, skill.sweep!.range, 48).rotateX(-Math.PI / 2), color, 5.2, 0.9, 1)
+        else put(strip(long * k, 0), color, 5.1, 0.4, 1)
         return
       }
       const [from, angle] = skill.kind === 'melee' ? [-Math.PI / 3, (Math.PI * 2) / 3] : [0, Math.PI * 2]
@@ -448,18 +449,16 @@ export class View {
     })
   }
 
-  private waves(s: State): void {
-    for (const w of s.waves) for (const back of [0, 0.55, 1.1]) {
-      const d = w.dist - back
-      const x = w.x + w.dx * d
-      const z = w.z + w.dz * d
-      if (d < 0 || tileAt(x, z, this.mode) === undefined) continue
-      const k = 1 - back * 0.3
-      for (const [color, grow, order] of [['#2b2a33', 0.07, 9], ['#cf3527', 0, 10]] as const) {
-        const arc = this.flat(new THREE.RingGeometry(1.9 - grow, 2.12 + grow, 24, 1, -0.8 * k - grow / 2, 1.6 * k + grow).translate(-2, 0, 0).rotateX(-Math.PI / 2), color, order, 1)
-        arc.position.set(x, 0, z)
-        arc.rotation.y = Math.atan2(-w.dz, w.dx)
-        this.live.add(arc)
+  /** Dải búa sắp chạm sàn, đầy dần trong lúc búa đổ. */
+  private slams(s: State): void {
+    for (const w of s.slams) {
+      const skill = skillOf(s.f[w.owner]!, 3)
+      const color = w.owner === 0 ? '#2f8fe0' : '#cf3527'
+      for (const [length, opacity, order] of [[w.length, 0.3, 5], [w.length * (1 - w.left / skill.drop!), 0.7, 5.1]] as const) {
+        const m = this.flat(new THREE.PlaneGeometry(length, skill.half! * 2).rotateX(-Math.PI / 2).translate(length / 2, 0, 0), color, order, opacity)
+        m.position.set(w.x, 0, w.z)
+        m.rotation.y = Math.atan2(-w.dz, w.dx)
+        this.live.add(m)
       }
     }
   }

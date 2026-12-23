@@ -65,7 +65,8 @@ export type Fighter = {
   airborne: boolean
 }
 
-export type Wave = { owner: number; x: number; z: number; dx: number; dz: number; dist: number; hits: number[]; timed: boolean }
+/** Búa khổng lồ đang đổ xuống: dải bắt đầu ở x, z, dài length; left: còn bao lâu nữa chạm sàn. */
+export type Slam = { owner: number; x: number; z: number; dx: number; dz: number; length: number; scale: number; left: number; timed: boolean }
 
 export type SimEvent =
   | { type: 'land'; who: number; x: number; z: number }
@@ -82,7 +83,7 @@ export type State = {
   t: number
   /** Từ hai người trở lên, ai cũng là đối thủ của nhau. */
   f: [Fighter, Fighter, ...Fighter[]]
-  waves: Wave[]
+  slams: Slam[]
   events: SimEvent[]
   /** Người cuối cùng còn trên sàn. null: đang đấu. 'draw': những người cuối rơi cùng lúc. */
   winner: number | 'draw' | null
@@ -94,7 +95,9 @@ export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].ski
 /** Thời gian hồi của chiêu trong chế độ này. */
 export const cooldownOf = (s: State, f: Fighter, slot: Slot): number => skillOf(f, slot).cd * (slot === 0 ? 1 : MODES[s.mode].cd)
 const isImmune = (f: Fighter) => f.unstoppable > 0 || f.shield > 0
-export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && skillOf(f, f.act.slot).kind === 'channel'
+export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && ['channel', 'spin'].includes(skillOf(f, f.act.slot).kind)
+/** Dải búa sẽ dài chừng nào nếu bổ lúc này. */
+export const laneOf = (skill: Skill, act: Act): number => skill.short! + (skill.range - skill.short!) * (act.phase === 'active' ? Math.min(1, act.t / skill.active) : 0)
 /** Một nhịp nảy: thời gian bay cộng thời gian lún. */
 export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g) + CHARACTERS[id].dwell
 export const massOf = (f: Fighter): number => CHARACTERS[f.char].m * (f.heavy > 0 ? HEAVY.m : 1)
@@ -134,7 +137,7 @@ export function createMatch(mode: Mode, chars: readonly CharId[]): State {
     ;[fighter.fx, fighter.fz] = snap8(-Math.cos(a), -Math.sin(a))
     return fighter
   }) as State['f']
-  return { mode, t: 0, f, waves: [], events: [], winner: null }
+  return { mode, t: 0, f, slams: [], events: [], winner: null }
 }
 
 export function step(s: State, inputs: readonly Input[]): void {
@@ -146,7 +149,7 @@ export function step(s: State, inputs: readonly Input[]): void {
   const landed = s.f.map((_, i) => move(s, i, inputs[i]!, pulls[i]!))
   const hits: Hit[] = []
   s.f.forEach((_, i) => runAct(s, i, landed[i]!, inputs[i]!.hold ?? false, hits))
-  runWaves(s, hits)
+  runSlams(s, hits)
   resolve(s, hits)
 
   if (s.winner !== null || s.mode !== 'duel') return // Deathmatch tính thắng thua theo điểm
@@ -177,7 +180,7 @@ function control(s: State, i: number, input: Input): void {
   f.shield = 0
   const o = nearestFoe(s, i) ?? f
   f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost }
-  if (skill.self === 'heavy') f.heavy = skill.windup + 1
+  if (skill.self === 'heavy') f.heavy = skill.windup + DT
   s.events.push({ type: 'cast', who: i, slot })
 }
 
@@ -236,6 +239,7 @@ function pullOn(s: State, i: number): [number, number] {
     const c = s.f[n]!
     if (!isChanneling(c)) continue
     const skill = skillOf(c, c.act!.slot)
+    if (skill.kind !== 'channel') continue
     const x = c.x - f.x
     const z = c.z - f.z
     const d = Math.hypot(x, z)
@@ -349,13 +353,10 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
     act.z0 = f.z
     if (skill.kind === 'landing') return // chờ cú đáp kế tiếp
     if (skill.self === 'unstoppable') f.unstoppable = (skill.immune ?? skill.active) + DT
-    if (skill.kind !== 'leap' && skill.kind !== 'channel') strike(s, i, act) // hai loại này tự báo lúc giáng, lúc bung
-    if (skill.kind === 'wave') {
-      s.waves.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, dist: 0, hits: [], timed: act.timed })
-    }
+    if (skill.kind !== 'leap' && !isChanneling(f)) strike(s, i, act) // các loại này tự báo lúc giáng, bung, bổ
   }
 
-  const done = act.t >= skill.active - 1e-9 || (skill.kind === 'channel' && !hold)
+  const done = act.t >= skill.active - 1e-9 || (isChanneling(f) && !hold)
   for (const to of foesOf(s, i)) {
     if (act.hits.includes(to)) continue
     const o = s.f[to]!
@@ -399,11 +400,15 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
         radial(s, i, hits, 1)
       }
       break
+    case 'spin':
+      act.dx = f.fx
+      act.dz = f.fz
+      f.heavy = 2 * DT // nặng tới khi thôi xoay
+      if (done) release(s, i, hits)
+      else sweep(s, i, hits)
+      break
     case 'channel':
-      if (done) {
-        strike(s, i, act)
-        radial(s, i, hits, skill.early!(Math.min(1, act.t / skill.active)))
-      }
+      if (done) release(s, i, hits)
       break
   }
   if (done) f.act = null
@@ -412,6 +417,39 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
 function strike(s: State, i: number, act: Act): void {
   const f = s.f[i]!
   s.events.push({ type: 'strike', who: i, slot: act.slot, x: f.x, z: f.z, dx: act.dx, dz: act.dz })
+}
+
+/** Tung chiêu đang vận với lực đang có: thả phím, hết giờ hoặc bị ép. */
+function release(s: State, i: number, hits: Hit[]): void {
+  const f = s.f[i]!
+  const act = f.act!
+  const skill = skillOf(f, act.slot)
+  const scale = skill.early!(Math.min(1, act.t / skill.active))
+  if (skill.kind === 'spin') {
+    s.slams.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, length: laneOf(skill, act), scale, left: skill.drop!, timed: act.timed })
+  } else {
+    strike(s, i, act)
+    radial(s, i, hits, scale)
+  }
+}
+
+/** Búa quét quanh người: gạt nhẹ ra xa và làm chậm, không gây văng. */
+function sweep(s: State, i: number, hits: Hit[]): void {
+  const f = s.f[i]!
+  const act = f.act!
+  const skill = skillOf(f, act.slot)
+  const { range, power, every } = skill.sweep!
+  if (Math.floor(act.t / every) !== Math.floor((act.t - DT) / every)) act.hits = [] // sang vòng mới
+  for (const to of foesOf(s, i)) {
+    const o = s.f[to]!
+    const x = o.x - f.x
+    const z = o.z - f.z
+    const d = Math.hypot(x, z)
+    if (d > range || act.hits.includes(to)) continue
+    act.hits.push(to)
+    const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
+    hits.push({ by: i, to, slot: 0, skill: { ...skill, interrupt: 'none', power, angle: 0 }, dx, dz, scale: 1, timed: false })
+  }
 }
 
 /** Đẩy ra mọi phía quanh người dùng chiêu. */
@@ -431,23 +469,20 @@ function radial(s: State, i: number, hits: Hit[], scale: number): void {
   }
 }
 
-function runWaves(s: State, hits: Hit[]): void {
-  s.waves = s.waves.filter(w => {
-    const skill = CHARACTERS[s.f[w.owner]!.char].skills[3]
-    const from = w.dist
-    w.dist += skill.speed! * DT
+function runSlams(s: State, hits: Hit[]): void {
+  s.slams = s.slams.filter(w => {
+    w.left -= DT
+    if (w.left > 1e-9) return true
+    s.events.push({ type: 'strike', who: w.owner, slot: 3, x: w.x, z: w.z, dx: w.dx, dz: w.dz })
+    const skill = skillOf(s.f[w.owner]!, 3)
     for (const to of foesOf(s, w.owner)) {
-      const o = s.f[to]!
-      const x = o.x - w.x
-      const z = o.z - w.z
+      const x = s.f[to]!.x - w.x
+      const z = s.f[to]!.z - w.z
       const along = x * w.dx + z * w.dz
-      const across = Math.abs(x * w.dz - z * w.dx)
-      // Đầu sóng dày 0,3 ô về phía sau
-      if (w.hits.includes(to) || o.y > skill.duck! || across > skill.half! || along <= from - 0.3 || along > w.dist) continue
-      w.hits.push(to)
-      hits.push({ by: w.owner, to, slot: 3, skill, dx: w.dx, dz: w.dz, scale: 1, timed: w.timed })
+      if (along <= -0.3 || along > w.length || Math.abs(x * w.dz - z * w.dx) > skill.half!) continue
+      hits.push({ by: w.owner, to, slot: 3, skill, dx: w.dx, dz: w.dz, scale: w.scale, timed: w.timed })
     }
-    return w.dist < skill.range
+    return false
   })
 }
 
@@ -460,10 +495,8 @@ function resolve(s: State, hits: Hit[]): void {
     if (immune[h.to] || !f.act) continue
     if (h.skill.interrupt === 'cancel') f.act = null
     else if (h.skill.interrupt === 'force' && isChanneling(f)) {
-      const skill = skillOf(f, f.act.slot)
       s.events.push({ type: 'forced', who: h.to })
-      strike(s, h.to, f.act)
-      radial(s, h.to, hits, skill.early!(f.act.t / skill.active))
+      release(s, h.to, hits)
       f.act = null
     }
   }
@@ -497,7 +530,7 @@ function resolve(s: State, hits: Hit[]): void {
 export function falls(s: State, i: number, input: Input = IDLE): boolean {
   if (!s.f[i]!.launched) return false
   const c = structuredClone(s)
-  c.waves = []
+  c.slams = []
   c.f.forEach((o, n) => { if (n !== i) o.act = null })
   const inputs = c.f.map((_, n) => (n === i ? input : IDLE))
   for (let n = 0; n < 600 && c.f[i]!.launched && !c.f[i]!.falling; n++) step(c, inputs)
