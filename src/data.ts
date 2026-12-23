@@ -7,9 +7,9 @@ export type Interrupt = 'none' | 'force' | 'cancel'
 
 /**
  * melee: vùng hình quạt trước mặt. line: đường thẳng. dash: lao tới, chạm ai thì trúng.
- * landing: nện ở cú đáp kế tiếp. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
+ * throw: tóm người gần nhất trước mặt, quăng ra sau lưng. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
  */
-export type Kind = 'melee' | 'line' | 'dash' | 'landing' | 'leap' | 'channel' | 'spin'
+export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 'spin'
 
 export type Skill = {
   id: string
@@ -100,7 +100,7 @@ export const CHARACTERS: Record<CharId, Character> = {
     skills: [
       { id: 'quaixich', name: 'Quai xích', desc: 'Vung quả tạ nhỏ bên hông.', kind: 'melee', interrupt: 'none', cd: 1 / 0.55, windup: 0.35, active: HIT, power: 0.6, angle: 0, range: 1.5 },
       { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.9, angle: 0, range: 2, half: 0.75 },
-      { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 2.9, angle: 25, range: 1.7 },
+      { id: 'sumo', name: 'Sumo', desc: 'Tóm đối thủ trước mặt, quăng qua đầu ra sau lưng.', kind: 'throw', interrupt: 'force', cd: 4, windup: 0.25, active: HIT, power: 3.5, angle: 45, range: 1.5 },
       { id: 'buaxoay', name: 'Búa Xoay', desc: 'Giữ phím để xoay búa, gạt người đứng sát ra. Thả ra là búa khổng lồ bổ xuống một dải rộng 3 ô. Xoay càng lâu (tối đa 3 giây) thì dải càng dài và đẩy càng mạnh. Bước ngang để né.', kind: 'spin', interrupt: 'force', cd: ULT_CD, power: 7.5, windup: 0.4, active: 3, angle: 15, range: 9, short: 4, half: 1.5, drop: 0.5, sweep: { range: 1.8, power: 0.7, every: 0.5 }, self: 'heavy', early: done => (5 + 2.5 * done) / 7.5 },
     ],
   },

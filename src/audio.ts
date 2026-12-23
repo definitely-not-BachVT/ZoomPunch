@@ -67,6 +67,8 @@ export const sound = {
   /** Búa khổng lồ hiện ra, rồi chạm sàn. */
   giant: () => { tone(330, 990, 0.22, 0.2, 'triangle'); tone(660, 1320, 0.2, 0.1, 'triangle', 0.08) },
   crash: () => { noise(0.8, 1, 420); tone(130, 26, 0.7, 0.9); noise(0.25, 0.4, 2800); tone(540, 500, 0.5, 0.1, 'square') },
+  /** Tạ tóm rồi quăng. */
+  toss: () => { noise(0.1, 0.6, 500); tone(110, 70, 0.1, 0.4); tone(180, 640, 0.3, 0.22, 'triangle', 0.08) },
   deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },

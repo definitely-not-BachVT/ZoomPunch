@@ -156,7 +156,9 @@ function choose(mode: Mode, f: Fighter, o: Seen, random: () => number): Slot | n
   }
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)
-    if (!ready(slot) || !lined(slot) || random() > (outward ? 0.6 : 0.2)) continue
+    // Quăng thì ngược lại: chỉ đáng khi mép sàn ở sau lưng mình
+    const chance = k.kind !== 'throw' ? (outward ? 0.6 : 0.2) : edge(mode, f.x - (dx / d) * 2, f.z - (dz / d) * 2) < 1.5 ? 0.8 : 0.05
+    if (!ready(slot) || !lined(slot) || random() > chance) continue
     if (k.kind === 'dash') {
       const end = k.range + 0.8
       if (d < k.range + 0.3 && tileAt(f.x + (dx / d) * end, f.z + (dz / d) * end, mode) !== undefined) return slot

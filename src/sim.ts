@@ -146,9 +146,9 @@ export function step(s: State, inputs: readonly Input[]): void {
   // Tính lực hút trước khi ai đó di chuyển, để kết quả không phụ thuộc thứ tự người chơi.
   const pulls = s.f.map((_, i) => pullOn(s, i))
   s.f.forEach((_, i) => control(s, i, inputs[i]!)) // tất cả cùng ngắm theo vị trí cũ
-  const landed = s.f.map((_, i) => move(s, i, inputs[i]!, pulls[i]!))
+  s.f.forEach((_, i) => move(s, i, inputs[i]!, pulls[i]!))
   const hits: Hit[] = []
-  s.f.forEach((_, i) => runAct(s, i, landed[i]!, inputs[i]!.hold ?? false, hits))
+  s.f.forEach((_, i) => runAct(s, i, inputs[i]!.hold ?? false, hits))
   runSlams(s, hits)
   resolve(s, hits)
 
@@ -251,8 +251,7 @@ function pullOn(s: State, i: number): [number, number] {
   return sum
 }
 
-/** Trả về true nếu có chạm sàn trong bước này. */
-function move(s: State, i: number, input: Input, pull: readonly [number, number]): boolean {
+function move(s: State, i: number, input: Input, pull: readonly [number, number]): void {
   const f = s.f[i]!
   const c = CHARACTERS[f.char]
   const act = f.act
@@ -264,7 +263,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.x = act.x0 + (act.tx - act.x0) * k
     f.z = act.z0 + (act.tz - act.z0) * k
     f.y = act.y0 * (1 - k) + 4 * 2.6 * k * (1 - k)
-    return false
+    return
   }
 
   let vx = f.kx + pull[0]
@@ -287,12 +286,11 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.rest = 0
     f.x += vx * DT
     f.z += vz * DT
-    return false
+    return
   }
 
   // Tính đúng thời điểm chạm sàn trong bước, để nhịp nảy và quãng văng khớp công thức.
   let left = DT
-  let landed = false
   while (left > 0) {
     if (f.rest > 0) {
       const t = Math.min(left, f.rest)
@@ -319,7 +317,6 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
       s.events.push({ type: 'fall', who: i })
       continue
     }
-    landed = true
     f.vy = bounceSpeed(f.char)
     f.rest = c.dwell
     const mu = Math.min(1, Math.max(0.05, c.mu * GRIP[tile]! * (f.heavy > 0 ? HEAVY.mu : 1)))
@@ -334,10 +331,9 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.boost = false
     if (f.tap !== null && f.tap <= TIMED.window + 1e-9 && !f.stun) boost(s, i)
   }
-  return landed
 }
 
-function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]): void {
+function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
   const f = s.f[i]!
   const act = f.act
   if (!act) return
@@ -351,12 +347,13 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
     act.x0 = f.x
     act.y0 = f.y
     act.z0 = f.z
-    if (skill.kind === 'landing') return // chờ cú đáp kế tiếp
     if (skill.self === 'unstoppable') f.unstoppable = (skill.immune ?? skill.active) + DT
     if (skill.kind !== 'leap' && !isChanneling(f)) strike(s, i, act) // các loại này tự báo lúc giáng, bung, bổ
   }
 
   const done = act.t >= skill.active - 1e-9 || (isChanneling(f) && !hold)
+  let grab: (() => void) | null = null // chỉ tóm được một người, gần nhất
+  let reach = Infinity
   for (const to of foesOf(s, i)) {
     if (act.hits.includes(to)) continue
     const o = s.f[to]!
@@ -370,7 +367,9 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
       hits.push({ by: i, to, slot: act.slot, skill, dx, dz, scale: 1, timed: act.timed })
     }
     // Đánh thường: hình quạt 120 độ; đứng chồng lên nhau thì hướng nào cũng trúng.
-    if (skill.kind === 'melee' && d <= skill.range && (d < 0.5 || along / d > 0.5)) push(act.dx, act.dz)
+    const front = d <= skill.range && (d < 0.5 || along / d > 0.5)
+    if (skill.kind === 'melee' && front) push(act.dx, act.dz)
+    if (skill.kind === 'throw' && front && d < reach && !act.hits.length) { reach = d; grab = () => push(-act.dx, -act.dz) }
     if (skill.kind === 'line' && along > -0.3 && along <= skill.range && across <= skill.half!) push(act.dx, act.dz)
     if (skill.kind === 'dash' && d <= skill.half!) {
       const side = x * -act.dz + z * act.dx >= -1e-9 ? 1 : -1 // trúng ngay tâm: luôn hất về cùng một bên
@@ -378,15 +377,9 @@ function runAct(s: State, i: number, landed: boolean, hold: boolean, hits: Hit[]
       else push(act.dx, act.dz)
     }
   }
+  grab?.()
 
   switch (skill.kind) {
-    case 'landing':
-      if (landed) {
-        strike(s, i, act)
-        radial(s, i, hits, 1)
-        f.act = null
-      }
-      return
     case 'leap':
       if (done) {
         f.y = 0
@@ -501,6 +494,7 @@ function resolve(s: State, hits: Hit[]): void {
     }
   }
   const wasLaunched = s.f.map(f => f.launched)
+  const spots = s.f.map(({ x, z }) => ({ x, z })) // hai người quăng nhau cùng lúc thì đổi chỗ, không ai được tính trước
   for (const h of hits) {
     const f = s.f[h.to]!
     if (f.falling) continue
@@ -513,6 +507,10 @@ function resolve(s: State, hits: Hit[]): void {
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
+    if (h.skill.kind === 'throw') { // nhấc lên ngay trên đầu người quăng rồi mới ném, nên luôn ra tới sau lưng
+      Object.assign(f, spots[h.by])
+      f.vy = Math.max(0, f.vy)
+    }
     if (basic) f.slow = SLOW.time
     else {
       f.rest = 0 // trúng kỹ năng thì bật khỏi bạt ngay

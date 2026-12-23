@@ -128,6 +128,7 @@ function onEvent(e: SimEvent): void {
     else if (kind === 'dash') sound.dash()
     else if (kind === 'channel') sound.deflate()
     else if (kind === 'spin') sound.crash()
+    else if (kind === 'throw') sound.toss()
     else if (e.slot === 3) sound.ult()
     else sound.skill()
   } else if (e.type === 'hit') {
