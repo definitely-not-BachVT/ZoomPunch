@@ -1,7 +1,7 @@
 :root {
   --ink: #2b2a33; --ink-soft: #55535f; --paper: #fff8ea; --paper-2: #eadfc8;
   --sky: #bfe3e6; --sky-2: #9fd0d5; --teal: #127a75; --teal-dark: #0c5c58;
-  --yellow: #f5b82e; --red: #cf3527; --red-dark: #a3261b;
+  --yellow: #f5b82e; --red: #cf3527; --red-dark: #a3261b; --you: #1f6fb8;
   --display: "Baloo 2", "Be Vietnam Pro", sans-serif;
 }
 *, ::before, ::after { box-sizing: border-box; }
@@ -25,8 +25,9 @@ small { display: block; font-size: 14px; line-height: 1.35; color: var(--ink-sof
 #pops { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .pop { position: absolute; translate: -50% -50%; font: 800 38px/1 var(--display); color: var(--yellow); white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 8px var(--ink); animation: pop .9s ease-out forwards; }
 @keyframes pop { 0% { transform: scale(.4); } 18% { transform: scale(1.12); } 30%, 70% { transform: scale(1); opacity: 1; } 100% { transform: translateY(-26px); opacity: 0; } }
-.tag { position: absolute; translate: -50% -100%; padding: 3px 12px 0; font: 800 15px/1.5 var(--display); background: var(--paper); border: 2.5px solid var(--ink); border-radius: 999px; }
-.tag.foe { background: var(--yellow); }
+.tag { position: absolute; translate: -50% -100%; padding: 2px 9px 0; font: 800 13px/1.5 var(--display); background: var(--paper); border: 2px solid var(--ink); border-radius: 999px; }
+.tag.you { z-index: 1; translate: -50% calc(-100% - 8px); padding: 3px 14px 0; font-size: 19px; color: #fff; background: var(--you); border: 3px solid #fff; box-shadow: 0 0 0 3px var(--ink); }
+.tag.you::after { content: ''; position: absolute; left: 50%; top: 100%; width: 20px; height: 12px; translate: -50% 4px; background: var(--ink); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 
 .btn { min-height: 56px; padding: 4px 24px 0; font-size: 20px; color: var(--ink); background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 5px 0 var(--ink); cursor: pointer; }
 .btn.primary { color: #fff; background: var(--teal); font-size: 22px; }
@@ -82,7 +83,8 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #clock.extra { font-size: 20px; }
 #score { position: fixed; left: 16px; top: 14px; width: 176px; margin: 0; padding: 4px 6px; list-style: none; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink); }
 #score li { display: flex; align-items: center; gap: 7px; padding: 2px 6px 1px; font: 800 16px/1.35 var(--display); border-radius: 7px; }
-#score .you { background: var(--yellow); }
+#score .you { color: #fff; background: var(--you); }
+.you .sign { stroke: #fff; }
 #score b { margin-left: auto; font-variant-numeric: tabular-nums; }
 #feed { position: fixed; right: 80px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 #feed p { display: flex; align-items: center; gap: 6px; padding: 1px 10px 0; font: 800 15px/1.6 var(--display); white-space: nowrap; background: var(--paper); border: 2.5px solid var(--ink); border-radius: 10px; }
@@ -139,7 +141,8 @@ input[role=switch]:checked::after { translate: 32px 0; }
 #result table { width: 100%; border-collapse: separate; border-spacing: 0 8px; font-variant-numeric: tabular-nums; text-align: right; }
 #result th { font-size: 14px; } #result th:first-child, #result .who { text-align: left; }
 #result td, #result tbody th { padding: 7px 0; font-size: 18px; background: #fff; border: solid var(--ink); border-width: 3px 0; }
-#result .you > * { background: var(--yellow); }
+#result .you :is(td, th, small) { color: #fff; }
+#result .you > * { background: var(--you); }
 #result tbody td:first-child { width: 48px; font: 800 26px/1 var(--display); text-align: center; border-left-width: 3px; border-radius: 14px 0 0 14px; }
 #result tbody td:last-child { padding-right: 16px; font: 800 26px/1 var(--display); border-right-width: 3px; border-radius: 0 14px 14px 0; }
 #result thead th:first-child { padding-left: 14px; } #result thead th:last-child { padding-right: 16px; }

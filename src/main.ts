@@ -242,23 +242,23 @@ function pop(text: string, x: number, y: number, z: number): void {
 
 let tags: HTMLElement[] | null = null
 function updateTags(): void {
-  const show = mode !== 'menu' && (match !== null || settings.zoom <= 0.7)
-  if (!show) { tags?.forEach(t => t.remove()); tags = null; return }
+  if (mode === 'menu') { tags?.forEach(t => t.remove()); tags = null; return }
   tags ??= (match ? PEOPLE.map((p, i) => sign(i, 14) + p.name) : ['Bạn', 'Máy']).map((t, i) => {
     const el = document.createElement('div')
-    el.className = i && !match ? 'tag foe' : 'tag'
-    el.innerHTML = t
+    el.className = i ? 'tag' : 'tag you'
+    el.innerHTML = i ? t : 'Bạn'
     $('pops').append(el)
     return el
   })
+  const all = match !== null || settings.zoom <= 0.7 // nhìn gần thì chỉ cần nhãn của mình
   const at = state.f.map(f => view.project(f.x, f.y + (match ? 1.95 : 1.6), f.z))
   // Hai nhãn sát nhau thì tách ra hai bên
-  const close = !match && Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
+  const close = !match && all && Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
   tags.forEach((el, i) => {
     const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
     el.style.left = `${at[i]!.x + push}px`
     el.style.top = `${at[i]!.y}px`
-    el.hidden = state.f[i]!.falling || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
+    el.hidden = state.f[i]!.falling || (i > 0 && !all) || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
   })
 }
 
