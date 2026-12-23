@@ -1,10 +1,12 @@
-// Cho máy đấu máy để đo cân bằng: `npm run balance`
+// Cho máy đấu máy để đo cân bằng: `npm run balance`, thêm `-- --fixed` để đo trên sàn cố định, không biến cố
 import { CHARACTERS, type CharId } from './data.ts'
-import { createBot, rng } from './bot.ts'
-import { createState, step } from './sim.ts'
+import { rng } from './arena.ts'
+import { createBot } from './bot.ts'
+import { createMatch, step } from './sim.ts'
 
 const GAMES = 300
 const LIMIT = 300 // giây
+const FIXED = process.argv.includes('--fixed')
 const IDS = Object.keys(CHARACTERS) as CharId[]
 
 for (const a of IDS) for (const b of IDS.slice(IDS.indexOf(a))) {
@@ -14,7 +16,7 @@ for (const a of IDS) for (const b of IDS.slice(IDS.indexOf(a))) {
     // Đổi bên mỗi ván
     const flip = g % 2 === 1
     const random = rng(g + 1)
-    const s = flip ? createState(b, a) : createState(a, b)
+    const s = createMatch('duel', flip ? [b, a] : [a, b], FIXED ? undefined : g + 1)
     const bots = [createBot(0, random), createBot(1, random)] as const
     let last = 0
     while (s.winner === null && s.t < LIMIT) {

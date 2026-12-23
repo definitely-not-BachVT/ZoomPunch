@@ -87,7 +87,10 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #feed { position: fixed; right: 80px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 #feed p { display: flex; align-items: center; gap: 6px; padding: 1px 10px 0; font: 800 15px/1.6 var(--display); white-space: nowrap; background: var(--paper); border: 2.5px solid var(--ink); border-radius: 10px; }
 #feed i { font-style: normal; color: var(--ink-soft); } #feed em { font-style: normal; color: var(--red-dark); }
-#shout { position: fixed; left: 50%; top: 92px; translate: -50% 0; pointer-events: none; }
+#event { position: fixed; left: 50%; top: 74px; translate: -50% 0; display: flex; gap: 10px; pointer-events: none; }
+#event > div { display: flex; align-items: center; gap: 8px; padding: 3px 12px 2px 10px; font: 800 19px/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--paper); border: 3px solid var(--ink); border-radius: 999px; box-shadow: 0 3px 0 var(--ink); }
+#event .soon { background: var(--yellow); } #event i { display: grid; }
+#shout { position: fixed; left: 50%; top: 124px; translate: -50% 0; pointer-events: none; }
 #shout > div { display: grid; justify-items: center; gap: 10px; animation: shout 1.8s ease-out forwards; }
 #shout strong { font: 800 62px/1 var(--display); color: var(--yellow); white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 12px var(--ink); }
 #shout p { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -143,7 +146,8 @@ input[role=switch]:checked::after { translate: 32px 0; }
 .who > div { display: flex; align-items: center; gap: 10px; font: 800 22px/1.1 var(--display); }
 .who .face { width: 50px; height: 50px; }
 .who small { font-family: "Be Vietnam Pro", sans-serif; font-weight: 600; }
-#how-points { grid-column: 1 / -1; }
+#how-events, #how-points { grid-column: 1 / -1; }
+#how-events > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 28px; }
 #how-points dl { columns: 2; column-gap: 40px; margin-top: 8px; }
 #how-points dl div { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; break-inside: avoid; border-top: 2px solid var(--paper-2); }
 #how-points dt { flex: none; width: 170px; font: 800 17px/1.2 var(--display); }

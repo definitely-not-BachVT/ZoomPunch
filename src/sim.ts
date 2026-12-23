@@ -1,5 +1,6 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, tileAt, type CharId, type Mode, type Skill, type Slot } from './data.ts'
+import { blocked, createArena, hopOf, runArena, smash, tileAt, tread, wallsOf, windOf, type Arena } from './arena.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -77,6 +78,12 @@ export type SimEvent =
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
   | { type: 'fall'; who: number }
+  /** Ô nứt vỡ dưới chân người này. */
+  | { type: 'break'; who: number; x: number; z: number }
+  /** Văng vào tường rồi bật lại. */
+  | { type: 'bump'; who: number; speed: number }
+  /** Ult của người này phá một khối tường. */
+  | { type: 'smash'; who: number; x: number; z: number }
 
 export type State = {
   mode: Mode
@@ -84,6 +91,7 @@ export type State = {
   /** Từ hai người trở lên, ai cũng là đối thủ của nhau. */
   f: [Fighter, Fighter, ...Fighter[]]
   slams: Slam[]
+  arena: Arena
   events: SimEvent[]
   /** Người cuối cùng còn trên sàn. null: đang đấu. 'draw': những người cuối rơi cùng lúc. */
   winner: number | 'draw' | null
@@ -106,7 +114,7 @@ export const landIn = (f: Fighter): number => {
   const { g } = CHARACTERS[f.char]
   return (f.vy + Math.sqrt(f.vy * f.vy + 2 * g * Math.max(0, f.y))) / g
 }
-const bounceSpeed = (id: CharId) => Math.sqrt(2 * CHARACTERS[id].g * CHARACTERS[id].h)
+const bounceSpeed = (id: CharId, hop = 1) => Math.sqrt(2 * CHARACTERS[id].g * CHARACTERS[id].h * hop)
 /** Số thứ tự các đối thủ còn trên sàn. */
 const foesOf = (s: State, i: number): number[] => s.f.flatMap((o, n) => (n !== i && !o.falling ? [n] : []))
 /** Đối thủ gần nhất còn trên sàn. */
@@ -125,9 +133,9 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
   }
 }
 
-/** Mọi người đứng đều trên một vòng tròn giữa sàn, nhìn vào giữa. */
+/** Mọi người đứng đều trên một vòng tròn giữa sàn, nhìn vào giữa. Có seed thì sàn ngẫu nhiên và có biến cố. */
 export const createState = (...chars: [CharId, CharId, ...CharId[]]): State => createMatch('duel', chars)
-export function createMatch(mode: Mode, chars: readonly CharId[]): State {
+export function createMatch(mode: Mode, chars: readonly CharId[], seed?: number): State {
   const { cols, rows, ring, cd } = MODES[mode]
   const f = chars.map((char, n) => {
     const a = Math.PI + (n * 2 * Math.PI) / chars.length
@@ -137,16 +145,18 @@ export function createMatch(mode: Mode, chars: readonly CharId[]): State {
     ;[fighter.fx, fighter.fz] = snap8(-Math.cos(a), -Math.sin(a))
     return fighter
   }) as State['f']
-  return { mode, t: 0, f, slams: [], events: [], winner: null }
+  return { mode, t: 0, f, slams: [], arena: createArena(mode, seed), events: [], winner: null }
 }
 
 export function step(s: State, inputs: readonly Input[]): void {
   s.events = []
   s.t += DT
+  runArena(s.arena, s.mode, s.t, DT)
   // Tính lực hút trước khi ai đó di chuyển, để kết quả không phụ thuộc thứ tự người chơi.
   const pulls = s.f.map((_, i) => pullOn(s, i))
   s.f.forEach((_, i) => control(s, i, inputs[i]!)) // tất cả cùng ngắm theo vị trí cũ
   s.f.forEach((_, i) => move(s, i, inputs[i]!, pulls[i]!))
+  s.f.forEach((_, i) => collide(s, i))
   const hits: Hit[] = []
   s.f.forEach((_, i) => runAct(s, i, inputs[i]!.hold ?? false, hits))
   runSlams(s, hits)
@@ -207,7 +217,7 @@ function boost(s: State, i: number): void {
   const f = s.f[i]!
   const c = CHARACTERS[f.char]
   f.boost = true
-  f.vy = Math.sqrt(2 * c.g * Math.max(0, c.h * TIMED.h - f.y)) // bấm trễ, đã rời sàn một chút: vẫn lên đúng độ cao mới
+  f.vy = Math.sqrt(2 * c.g * Math.max(0, c.h * TIMED.h * hopOf(s.arena) - f.y)) // bấm trễ, đã rời sàn một chút: vẫn lên đúng độ cao mới
   s.events.push({ type: 'timed', who: i, x: f.x, z: f.z })
 }
 
@@ -266,8 +276,9 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     return
   }
 
-  let vx = f.kx + pull[0]
-  let vz = f.kz + pull[1]
+  const wind = isImmune(f) || f.falling ? [0, 0] as const : windOf(s.arena)
+  let vx = f.kx + pull[0] + wind[0]
+  let vz = f.kz + pull[1] + wind[1]
   if (act?.phase === 'active' && skill!.recoil) {
     vx -= (act.dx * skill!.recoil) / skill!.active
     vz -= (act.dz * skill!.recoil) / skill!.active
@@ -309,7 +320,11 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     left -= t
     if (t < tl) break
     f.y = 0
-    const tile = tileAt(f.x, f.z, s.mode)
+    let tile = tileAt(s.arena, f.x, f.z)
+    if (tile === 'n' && tread(s.arena, f.x, f.z, f.char)) {
+      s.events.push({ type: 'break', who: i, x: f.x, z: f.z })
+      tile = undefined
+    }
     if (tile === undefined) {
       f.falling = true
       f.launched = true
@@ -317,7 +332,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
       s.events.push({ type: 'fall', who: i })
       continue
     }
-    f.vy = bounceSpeed(f.char)
+    f.vy = bounceSpeed(f.char, hopOf(s.arena))
     f.rest = c.dwell
     const mu = Math.min(1, Math.max(0.05, c.mu * GRIP[tile]! * (f.heavy > 0 ? HEAVY.mu : 1)))
     vx -= f.kx * mu
@@ -331,6 +346,32 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.boost = false
     if (f.tap !== null && f.tap <= TIMED.window + 1e-9 && !f.stun) boost(s, i)
   }
+}
+
+/** Nửa bề ngang của người khi chạm tường. */
+const BODY = 0.3
+/** Tường chặn người ở mọi độ cao, trừ lúc đang phóng Siêu nảy. */
+function collide(s: State, i: number): void {
+  const f = s.f[i]!
+  if (f.falling || (f.act?.phase === 'active' && skillOf(f, f.act.slot).kind === 'leap')) return
+  for (const tile of wallsOf(s.arena)) {
+    const x = f.x - (tile % s.arena.cols) - 0.5
+    const z = f.z - Math.floor(tile / s.arena.cols) - 0.5
+    const inX = 0.5 + BODY - Math.abs(x)
+    const inZ = 0.5 + BODY - Math.abs(z)
+    if (inX <= 0 || inZ <= 0) continue
+    // Đẩy ra theo mặt gần nhất; đang văng vào mặt đó thì bật ngược lại
+    const [axis, k, out] = inX < inZ ? ['x', 'kx', Math.sign(x) || 1] as const : ['z', 'kz', Math.sign(z) || 1] as const
+    f[axis] += out * Math.min(inX, inZ)
+    if (f[k] * out >= 0) continue
+    if (Math.abs(f[k]) > RECOVER) s.events.push({ type: 'bump', who: i, speed: Math.abs(f[k]) })
+    f[k] *= -EVENTS.wall.bounce
+  }
+}
+
+/** Ult phá tường trong vùng trúng. */
+function breakWalls(s: State, who: number, hit: (x: number, z: number) => boolean): void {
+  for (const [x, z] of smash(s.arena, hit)) s.events.push({ type: 'smash', who, x, z })
 }
 
 function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
@@ -357,6 +398,7 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
   for (const to of foesOf(s, i)) {
     if (act.hits.includes(to)) continue
     const o = s.f[to]!
+    if (blocked(s.arena, f.x, f.z, o.x, o.z)) continue // nấp sau tường; Ult thì tính riêng, xuyên qua được
     const x = o.x - f.x
     const z = o.z - f.z
     const along = x * act.dx + z * act.dz
@@ -383,7 +425,7 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
     case 'leap':
       if (done) {
         f.y = 0
-        f.vy = bounceSpeed(f.char)
+        f.vy = bounceSpeed(f.char) // giáng đúng vào hố thì vẫn bật lên được một lần
         f.rest = CHARACTERS[f.char].dwell
         f.since = 0
         f.tap = null
@@ -450,6 +492,7 @@ function radial(s: State, i: number, hits: Hit[], scale: number): void {
   const f = s.f[i]!
   const act = f.act!
   const skill = skillOf(f, act.slot)
+  breakWalls(s, i, (x, z) => Math.hypot(x - f.x, z - f.z) <= skill.range)
   for (const to of foesOf(s, i)) {
     const o = s.f[to]!
     const x = o.x - f.x
@@ -468,11 +511,15 @@ function runSlams(s: State, hits: Hit[]): void {
     if (w.left > 1e-9) return true
     s.events.push({ type: 'strike', who: w.owner, slot: 3, x: w.x, z: w.z, dx: w.dx, dz: w.dz, length: w.length })
     const skill = skillOf(s.f[w.owner]!, 3)
-    for (const to of foesOf(s, w.owner)) {
-      const x = s.f[to]!.x - w.x
-      const z = s.f[to]!.z - w.z
+    const inLane = (px: number, pz: number) => {
+      const x = px - w.x
+      const z = pz - w.z
       const along = x * w.dx + z * w.dz
-      if (along <= -0.3 || along > w.length || Math.abs(x * w.dz - z * w.dx) > skill.half!) continue
+      return along > -0.3 && along <= w.length && Math.abs(x * w.dz - z * w.dx) <= skill.half!
+    }
+    breakWalls(s, w.owner, inLane)
+    for (const to of foesOf(s, w.owner)) {
+      if (!inLane(s.f[to]!.x, s.f[to]!.z)) continue
       hits.push({ by: w.owner, to, slot: 3, skill, dx: w.dx, dz: w.dz, scale: w.scale, timed: w.timed })
     }
     return false

@@ -1,6 +1,7 @@
 import { setVolume, sound, unlock } from './audio.ts'
-import { createBot, rng } from './bot.ts'
-import { CHARACTERS, MODES, type CharId, type Mode, type Slot } from './data.ts'
+import { hidden, rng } from './arena.ts'
+import { createBot } from './bot.ts'
+import { CHARACTERS, EVENTS, MODES, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
 import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
@@ -17,7 +18,7 @@ const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${s
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
+const settings = { zoom: 1, focus: true, events: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -38,6 +39,7 @@ function applySettings(): void {
   setVolume(settings.volume)
   $<HTMLInputElement>('set-zoom').value = String(settings.zoom)
   $<HTMLInputElement>('set-focus').checked = settings.focus
+  $<HTMLInputElement>('set-events').checked = settings.events
   $<HTMLInputElement>('set-reduced').checked = settings.reduced
   $<HTMLInputElement>('set-volume').value = String(settings.volume)
   try { localStorage.setItem('propunch', JSON.stringify(settings)) } catch { /* không lưu được thì thôi */ }
@@ -66,10 +68,11 @@ function start(next: 'menu' | 'play'): void {
   const dm = settings.match === 'deathmatch'
   // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
   const foes = dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
-  state = createMatch(settings.match, [settings.char, ...foes])
+  const seed = Math.floor(Math.random() * 2 ** 31)
+  state = createMatch(settings.match, [settings.char, ...foes], settings.events ? seed : undefined)
   match = dm ? createDeathmatch(state.f.length) : null
   before = structuredClone(state)
-  const random = rng(Math.floor(Math.random() * 2 ** 31))
+  const random = rng(seed)
   bots = state.f.map((_, i) => (i === 0 && next !== 'menu' ? null : createBot(i, random)))
   clock = 0
   overFor = 0
@@ -77,7 +80,7 @@ function start(next: 'menu' | 'play'): void {
   queued = null
   jump = false
   hold = false
-  view.reset(settings.match, state.f.length)
+  view.reset(state)
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
   tags = null
@@ -137,6 +140,11 @@ function onEvent(e: SimEvent): void {
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
   else if (e.type === 'forced' && audible && mine) pop(f.char === 'ta' ? 'Bổ sớm!' : 'Bung sớm!', f.x, 2.4, f.z)
+  else if (e.type === 'break' && audible) {
+    sound.shatter()
+    if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)
+  } else if (e.type === 'bump' && audible) sound.bump()
+  else if (e.type === 'smash' && audible) sound.smash()
   else if (e.type === 'fall' && audible) sound.fall()
 }
 
@@ -164,6 +172,13 @@ function tick(): void {
     if (beat(t) !== beat(t - DT)) (f.char === 'ta' ? sound.whoosh : sound.suck)(full)
   }
   for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
+  for (const h of state.arena.on) {
+    if (h.warn > WARN - 1.5 * DT) sound.alarm()
+    else if (h.warn <= 0 && Math.floor(h.left / 0.7) !== Math.floor((h.left - DT) / 0.7)) {
+      if (h.kind === 'wall') { if (h.left > EVENTS.wall.time - 0.3) sound.rise() }
+      else ({ wind: sound.wind, quake: sound.quake, storm: sound.storm })[h.kind]()
+    }
+  }
   if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
     for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who]!.launched)) {
@@ -243,7 +258,7 @@ function updateTags(): void {
     const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
     el.style.left = `${at[i]!.x + push}px`
     el.style.top = `${at[i]!.y}px`
-    el.hidden = state.f[i]!.falling
+    el.hidden = state.f[i]!.falling || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
   })
 }
 
@@ -275,8 +290,20 @@ function buildHud(): void {
   })
 }
 
+/** Bảng báo biến cố: nền vàng đếm ngược lúc sắp tới, nền giấy lúc đang diễn ra. */
+let bannerShown = ''
+function updateBanner(): void {
+  const html = state.arena.on.map(h => {
+    const { name, icon: image } = EVENTS[h.kind]
+    const turn = (Math.atan2(h.dz, h.dx) * 180) / Math.PI
+    return `<div class="${h.warn > 0 ? 'soon' : ''}">${icon(image, 24)}<span>${name}${h.warn > 0 ? ` sắp tới <b>${Math.ceil(h.warn)}</b>` : ''}</span>${h.kind === 'wind' ? `<i style="rotate: ${turn}deg">${icon('huong', 22)}</i>` : ''}</div>`
+  }).join('')
+  if (html !== bannerShown) $('event').innerHTML = bannerShown = html
+}
+
 function updateHud(): void {
   if (mode === 'menu') return
+  updateBanner()
   if (match) updateScreen(match)
   skillViews.forEach((v, n) => {
     const slot = (n + 1) as Slot
@@ -315,6 +342,9 @@ function showHow(): void {
   const c = CHARACTERS[settings.char]
   $('how-skills').innerHTML = `<h3>${c.name}</h3>` + c.skills.map((s, n) =>
     `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? 'J' : icon(s.id, 26)}</span><div><b>${s.name} (${LETTERS[n]})</b><small>${s.desc}</small></div></div>`).join('')
+  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông ba lần.' }
+  $('how-events').innerHTML = '<h3>Sàn biến động</h3><p>Mỗi ván một mặt sàn khác. Biến cố nào cũng báo trước 2 giây. Tắt được trong Cài đặt.</p><div>' + [...Object.values(EVENTS), crack].map(e =>
+    `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
   $('how-points').innerHTML = pointsHtml()
   $<HTMLDialogElement>('how').showModal()
 }
@@ -353,6 +383,11 @@ function wire(): void {
 
   $('set-zoom').addEventListener('input', e => setZoom(Number((e.target as HTMLInputElement).value)))
   $('set-focus').addEventListener('change', e => { settings.focus = (e.target as HTMLInputElement).checked; applySettings() })
+  $('set-events').addEventListener('change', e => {
+    settings.events = (e.target as HTMLInputElement).checked
+    applySettings()
+    if (mode === 'menu') start('menu') // đang đánh dở thì để ván sau
+  })
   $('set-reduced').addEventListener('change', e => { settings.reduced = (e.target as HTMLInputElement).checked; applySettings() })
   $('set-volume').addEventListener('input', e => { settings.volume = Number((e.target as HTMLInputElement).value); applySettings() })
 

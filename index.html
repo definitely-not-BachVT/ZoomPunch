@@ -38,6 +38,7 @@
   <div id="clock" role="timer" aria-label="Thời gian còn lại"></div>
   <div id="feed" role="log" aria-label="Diễn biến" aria-live="off"></div>
   <div id="shout" role="status"></div>
+  <div id="event" role="status"></div>
   <button id="pause" class="round" type="button" aria-label="Tạm dừng"></button>
   <div class="zoom">
     <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
@@ -55,6 +56,8 @@
         <span class="slider"><input id="set-zoom" type="range" min="0.4" max="2.5" step="0.05"><span><small>Rất xa</small><small>Gần</small></span></span></label>
       <label class="setting"><span><b>Focus khi sắp bị knock out</b><small>Góc nhìn lia tới người sắp văng khỏi sàn.</small></span>
         <input id="set-focus" type="checkbox" role="switch"></label>
+      <label class="setting"><span><b>Sàn biến động</b><small>Mặt sàn và biến cố ngẫu nhiên, tính từ ván sau.</small></span>
+        <input id="set-events" type="checkbox" role="switch"></label>
       <label class="setting"><span><b>Giảm chuyển động</b><small>Bớt bụi, bỏ rung màn hình và tắt focus.</small></span>
         <input id="set-reduced" type="checkbox" role="switch"></label>
       <label class="setting"><span><b>Âm lượng</b><small>Tiếng nảy, tiếng trúng đòn.</small></span>
@@ -96,6 +99,7 @@
       </ul>
     </div>
     <div class="card" id="how-skills"></div>
+    <div class="card" id="how-events"></div>
     <div class="card" id="how-points"></div>
   </div>
   <div class="row"><button id="close-how" class="btn primary" type="button">Đã hiểu</button></div>

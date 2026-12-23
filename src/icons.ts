@@ -1,5 +1,11 @@
 // Sinh ra từ design/scripts/game_assets.py. Nét 24 × 24, dùng currentColor.
 export const ICONS: Record<string, string> = {
+  "nut": "<path d=\"M3 3h18v18H3ZM13 3l-3 6l4 3l-4 4l2 5M10 9L5 11M14 12l5 3\"/>",
+  "tuong": "<path d=\"M3 5h18v15H3ZM3 10h18M3 15h18M9 5v5M15 10v5M9 15v5\"/>",
+  "may": "<path d=\"M6.5 15.5a4 4 0 0 1 .5-8a5.5 5.5 0 0 1 10.3 1.2a3.5 3.5 0 0 1 .2 6.8ZM12 14l-2 4h4l-2 4\"/>",
+  "dat": "<path d=\"M2 12h3l2-6l3.5 13l3.5-15l3 11l1.5-3H22\"/>",
+  "gio": "<path d=\"M2 9h11a3 3 0 1 0-3-3M2 13.5h16.5a3 3 0 1 1-3 3M2 18h7\"/>",
+  "huong": "<path d=\"M3 12h17M13 5l7 7l-7 7\"/>",
   "daibac": "<path d=\"M7 8L19 5.5V18.5L7 16ZM19 5.5q3 6.5 0 13M19 5.5q-3 6.5 0 13M7 8a4 4 0 0 0 0 8M11 7.2L12 3.5L14.5 6.4M10.5 7.3v9.4\"/>",
   "matbao": "<path d=\"M12 12a1.5 1.5 0 1 1 1.5 1.5a4 4 0 1 1 2.5-4M8 15a6.5 6.5 0 1 0 1-7.5M5 18.5a10 10 0 0 0 14.5-1.5\"/>",
   "luotmay": "<path d=\"M10 17.5a3.5 3.5 0 0 1-.5-7a4.5 4.5 0 0 1 8.7-1a4 4 0 0 1-.7 8ZM2 9.5h3.5M1.5 13.5h3M3 17.5h3\"/>",

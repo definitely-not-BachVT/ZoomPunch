@@ -133,7 +133,7 @@ export const SLOW = { time: 0.5, speed: 0.7 }
 /** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần, chiêu bấm trong lúc đó mạnh hơn power lần. */
 export const TIMED = { window: 0.1, h: 1.3, speed: 1.2, power: 1.25 }
 
-// . ô thường, i ô băng, r ô cao su
+// . ô thường, i ô băng, r ô cao su, n ô nứt
 export const ARENA = [
   '.................',
   '..ii....r....ii..',
@@ -164,10 +164,25 @@ const BIG_ARENA = [
   '.....................',
 ]
 export type Mode = 'duel' | 'deathmatch'
-/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. */
-export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
-  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1 },
-  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6 },
+/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. events: biến cố đầu diễn ra lúc nào, các lần sau cách nhau bao lâu. */
+export const MODES: Record<Mode, { events: { first: number; gap: readonly [number, number]; /** Từ giây này trở đi dồn dập hơn, hai biến cố có thể chồng nhau. */ rush?: { after: number; gap: readonly [number, number] }; /** Động đất làm mất nhiều nhất chừng này ô. */ holes: number }; tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1, events: { first: 6, gap: [8, 10], holes: 5 } },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6, events: { first: 15, gap: [15, 20], rush: { after: 120, gap: [4, 8] }, holes: 10 } },
 }
-export const tileAt = (x: number, z: number, mode: Mode = 'duel'): string | undefined => MODES[mode].tiles[Math.floor(z)]?.[Math.floor(x)]
-export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5 }
+export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5, n: 1 }
+/** Sàn ngẫu nhiên: mỗi loại ô có chừng này cặp đối xứng qua tâm. */
+export const LAYOUT: Record<Mode, Record<string, number>> = { duel: { i: 6, r: 3, n: 2 }, deathmatch: { i: 9, r: 5, n: 3 } }
+/** Ô nứt: mỗi lần đáp cộng thêm chừng này phần, đủ full thì vỡ ngay dưới chân. */
+export const CRACK = { full: 6, load: { bong: 2, loxo: 3, ta: 6 } as Record<CharId, number> }
+/** Ô mất bao lâu thì mọc lại, giây. */
+export const REGROW = 8
+export type EventKind = 'wind' | 'quake' | 'wall' | 'storm'
+/** Báo trước mọi biến cố chừng này giây. */
+export const WARN = 2
+/** Biến cố trên sàn. time: kéo dài bao lâu; speed: gió đẩy mọi người, ô/giây, phải chậm hơn người đi chậm nhất; hop: nảy cao gấp chừng này; min, max: số khối tường; bounce: văng vào tường thì bật lại với phần tốc độ này. */
+export const EVENTS = {
+  wind: { name: 'Gió', icon: 'gio', desc: 'Đẩy mọi người theo hướng mũi tên. Đánh xuôi gió thì văng xa hơn.', time: 5, speed: 0.8 },
+  quake: { name: 'Động đất', icon: 'dat', desc: 'Mọi người nảy cao hơn. Ô đỏ nứt rơi xuống, 8 giây sau mọc lại.', time: 2, hop: 1.4 },
+  wall: { name: 'Tường', icon: 'tuong', desc: 'Mọc lên ở ô đỏ. Chặn người và kỹ năng, văng vào thì bật lại. Ult phá được.', time: 10, min: 2, max: 4, bounce: 0.5 },
+  storm: { name: 'Mây bão', icon: 'may', desc: 'Che người bên trong. Vòng chân của bạn vẫn hiện, máy cũng không thấy bạn.', time: 6 },
+} as const satisfies Record<EventKind, { name: string; icon: string; time: number } & Record<string, unknown>>

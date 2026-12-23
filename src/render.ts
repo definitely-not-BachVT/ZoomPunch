@@ -1,6 +1,7 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
-import { CHARACTERS, MODES, TIMED, tileAt, type CharId, type Mode, type Slot } from './data.ts'
+import { cloudOf, hidden, sight, tileAt, wallsOf, type Arena } from './arena.ts'
+import { CHARACTERS, EVENTS, MODES, TIMED, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
 import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
@@ -21,7 +22,7 @@ export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
 type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
-type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number] }
+type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number]; /** Rơi qua hố trong sàn: giữa hố đó. null: rơi ngoài mép. */ pit: [number, number] | null }
 
 const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
 /**
@@ -124,6 +125,46 @@ function streakParts(): { mesh: THREE.Mesh; mid: number; after: number }[] {
   }))
 }
 
+const WALL = 1.15
+/** Mặt trước của khối tường: gạch đồ chơi màu gỗ. */
+function brickTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 256
+  const g = c.getContext('2d')!
+  g.fillStyle = '#c98b52'
+  g.fillRect(0, 0, 256, 256)
+  g.strokeStyle = '#2b2a33'
+  g.lineWidth = 9
+  g.beginPath()
+  for (const y of [85, 171]) { g.moveTo(0, y); g.lineTo(256, y) }
+  for (const [x, y] of [[128, 0], [70, 85], [186, 85], [128, 171]] as const) { g.moveTo(x, y); g.lineTo(x, y + 85) }
+  g.stroke()
+  g.lineWidth = 18
+  g.strokeRect(0, 0, 256, 256)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
+/** Vệt gió dài 2 ô dọc +x, lượn nhẹ rồi cuộn ở đầu. */
+function gustShape(width: number): THREE.BufferGeometry {
+  const at = (k: number): [number, number] => {
+    if (k < 0.7) return [(k / 0.7) * 2, 0.12 * Math.sin((k / 0.7) * Math.PI * 2)]
+    const a = ((k - 0.7) / 0.3) * Math.PI * 1.4
+    return [2 + 0.24 * Math.sin(a), -0.24 + 0.24 * Math.cos(a)]
+  }
+  const STEPS = 28
+  const side = (sign: number) => Array.from({ length: STEPS + 1 }, (_, n) => {
+    const k = n / STEPS
+    const [x, y] = at(k)
+    const [u, v] = at(k + 0.001)
+    const d = Math.hypot(u - x, v - y) || 1
+    const w = (sign * width * Math.min(1, 0.25 + k * 2)) / 2 // đuôi thon lại
+    return new THREE.Vector2(x - ((v - y) / d) * w, y + ((u - x) / d) * w)
+  })
+  return new THREE.ShapeGeometry(new THREE.Shape([...side(1), ...side(-1).reverse()])).rotateX(-Math.PI / 2)
+}
+
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
 export class View {
@@ -154,9 +195,18 @@ export class View {
   private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
   /** Vệt gió của búa xoay, dựng sẵn một lần: tạo mới mỗi khung hình thì giật. */
   private readonly streakParts = streakParts()
+  /** Khối tường đang đứng, theo số thứ tự ô. */
+  private readonly walls = new Map<number, { group: THREE.Group; sides: THREE.Mesh[] }>()
+  private readonly bricks = brickTexture()
+  private readonly cloud = new THREE.Group()
+  /** Mép sàn vẽ lại trên mây, để luôn biết đâu là chỗ rơi. */
+  private readonly rim = new THREE.Group()
   private readonly look = { x: MODES.duel.cols / 2, z: MODES.duel.rows / 2, zoom: 1 }
   private focus: { who: number; left: number } | null = null
   private shake = 0
+  /** Còn bao lâu nữa thả thêm một vệt gió. */
+  private gust = 0
+  private readonly gustParts = [gustShape(0.27), gustShape(0.14)]
 
   private constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
@@ -172,6 +222,7 @@ export class View {
 
     this.beat = new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay })
     this.ring = this.footRing(this.beat)
+    this.buildCloud()
   }
 
   /** Vòng dưới chân, viền đen. */
@@ -242,12 +293,14 @@ export class View {
     const arm = sprite(this.armPlane)
     const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
     this.scene.add(mesh, arm, shadow)
-    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0] }
+    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0], pit: null }
   }
 
-  /** Bắt đầu trận mới với chừng này người. */
-  reset(mode: Mode, count: number): void {
-    this.setArena(mode)
+  /** Bắt đầu trận mới. */
+  reset(s: State): void {
+    const count = s.f.length
+    this.setArena(s.mode)
+    this.floor.lay(s.arena.tiles)
     while (this.actors.length < count) {
       const n = this.actors.length
       this.arrows.push(this.arrow(COLORS[n]!, n > 0))
@@ -266,6 +319,7 @@ export class View {
     const a = this.actors[i]!
     a.poseLeft = 0
     a.since = 9
+    a.pit = null
   }
 
   resize(width: number, height: number): void {
@@ -281,9 +335,14 @@ export class View {
   get focusing(): boolean { return this.focus !== null }
 
   handle(e: SimEvent, s: State): void {
-    if (e.type === 'fall') { if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2); return }
     const f = s.f[e.who]!
     const a = this.actors[e.who]!
+    if (e.type === 'fall') {
+      if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2)
+      const inside = f.x >= 0 && f.z >= 0 && f.x < s.arena.cols && f.z < s.arena.rows
+      a.pit = inside ? [Math.floor(f.x) + 0.5, Math.floor(f.z) + 0.5] : null
+      return
+    }
     const c = CHARACTERS[f.char]
     if (e.type === 'land') {
       a.since = 0
@@ -292,7 +351,13 @@ export class View {
         for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || z) this.floor.dent(e.x + x, e.z + z, x && z ? 0.06 : 0.12, c.dwell)
       }
       this.shake = Math.max(this.shake, FEEL[c.id].jolt)
-      this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z, this.mode) === 'i')
+      this.dust(e.x, e.z, c.dust, tileAt(s.arena, e.x, e.z) === 'i')
+    } else if (e.type === 'bump') {
+      this.burst(f, false)
+      this.shake = Math.max(this.shake, 0.4)
+    } else if (e.type === 'smash') {
+      this.rubble(e.x, e.z)
+      this.shake = Math.max(this.shake, 1)
     } else if (e.type === 'timed') {
       this.blast(e.x, e.z, 0.9)
     } else if (e.type === 'strike') {
@@ -300,9 +365,9 @@ export class View {
       a.pose = e.slot
       a.dir = [e.dx, e.dz]
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, skill.kind === 'throw' ? TOSS : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
-      if (skill.recoil) { this.airRings(e, f.y, skill.range); this.shake = Math.max(this.shake, 0.6) }
+      if (skill.recoil) { this.airRings(e, f.y, sight(s.arena, e.x, e.z, e.dx, e.dz, skill.range)); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
-      if (e.length) this.crash(e, e.length)
+      if (e.length) this.crash(e, e.length, s.arena)
       if (skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
       this.burst(f, e.timed)
@@ -325,7 +390,7 @@ export class View {
     s.f.forEach((f, i) => this.drawActor(f, this.actors[i]!, at[i]!, i, dt, s.slams.find(w => w.owner === i)))
     s.f.forEach((f, i) => {
       const g = this.arrows[i]!
-      g.visible = !f.falling && !f.stun
+      g.visible = !f.falling && !f.stun && (i === player || !hidden(s.arena, f.x, f.z))
       const dx = f.act?.dx ?? f.fx
       const dz = f.act?.dz ?? f.fz
       const far = Math.max(1, 0.8 / this.look.zoom) // nhìn xa thì phóng to để còn thấy
@@ -342,6 +407,9 @@ export class View {
     for (let i = s.f.length; i < this.rings.length; i++) this.rings[i]!.visible = false
     this.telegraphs(s, at, player)
     this.slams(s)
+    this.wind(s.arena, dt)
+    this.drawWalls(s.arena)
+    this.drawCloud(s, player)
 
     const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
@@ -361,6 +429,8 @@ export class View {
       else this.floor.setTarget(me.x + drift('x'), me.z + drift('z'))
     } else this.floor.setTarget(null)
 
+    for (const tile of this.floor.sync(s.arena)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
+    if (dt && s.arena.on.some(h => h.kind === 'quake' && h.warn <= 0)) this.shake = Math.max(this.shake, 0.6 + Math.random() * 0.7)
     this.floor.update(dt)
     for (let n = this.fx.length - 1; n >= 0; n--) {
       const f = this.fx[n]!
@@ -431,6 +501,14 @@ export class View {
     // Rơi phía sau hoặc hai bên thì bị sàn che
     a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1 + (a.tossLeft ? 3 : 0)
     a.mesh.visible = p.y > -14
+    if (a.pit) { // rơi qua hố: nhỏ dần giữa hố, không đè lên các ô phía trước
+      const sunk = Math.min(1, Math.max(0, -p.y / 5))
+      const pull = Math.min(1, sunk * 4)
+      a.mesh.position.set(p.x + (a.pit[0] - p.x) * pull, p.y * (1 - pull), p.z + (a.pit[1] - p.z) * pull)
+      a.mesh.scale.multiplyScalar(1 - sunk)
+      a.mesh.renderOrder = 18.9
+      a.mesh.visible = sunk < 1
+    }
     a.arm.visible = arm !== null && a.mesh.visible
     if (arm) {
       a.arm.material.map = this.textures.get(`arm-${arm}`)!
@@ -462,7 +540,7 @@ export class View {
 
     if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
     if (f.shield > 0 && !f.falling) this.bubble(p, a.mesh.renderOrder, f.shield > RULES.shield)
-    if (f.launched) {
+    if (f.launched && !a.pit) {
       a.trail -= dt
       if (a.trail <= 0) {
         a.trail = 0.025
@@ -510,7 +588,7 @@ export class View {
         this.live.add(m)
       }
       if (skill.half !== undefined) {
-        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : skill.range + (skill.kind === 'dash' ? skill.half : 0)
+        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.range + (skill.kind === 'dash' ? skill.half : 0))
         const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
         put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
         put(strip(long, 0), color, 5, 0.3, 1)
@@ -564,21 +642,21 @@ export class View {
   }
 
   /** Búa chạm sàn: sàn lõm theo, bụi chạy dọc hết dải, búa nằm lại một chút rồi biến mất. */
-  private crash(e: { x: number; z: number; dx: number; dz: number }, length: number): void {
+  private crash(e: { x: number; z: number; dx: number; dz: number }, length: number, arena: Arena): void {
     this.shake = 1.6
     const tiles = new Set<string>()
     for (let d = 0.5; d < length; d += 0.5) for (const side of [-1, 0, 1]) {
       const x = e.x + e.dx * d - e.dz * side
       const z = e.z + e.dz * d + e.dx * side
       const tile = `${Math.floor(x)},${Math.floor(z)}`
-      if (tiles.has(tile) || tileAt(x, z, this.mode) === undefined) continue
+      if (tiles.has(tile) || tileAt(arena, x, z) === undefined) continue
       tiles.add(tile)
       this.floor.dent(x, z, this.depth(d < 4 ? (side ? 0.25 : 0.45) : 0.12), 0.16)
     }
     for (let d = 1.5; d < length; d += 1.3) for (const side of d < 4 ? [-1, 1] : [Math.round(d) % 2 ? 0.6 : -0.6]) {
       const x = e.x + e.dx * d - e.dz * side
       const z = e.z + e.dz * d + e.dx * side
-      const tile = tileAt(x, z, this.mode)
+      const tile = tileAt(arena, x, z)
       if (tile !== undefined) this.dust(x, z, 3, tile === 'i', d * 0.03)
     }
     this.add(this.giant(e, 1, 1), 0.4, (k, m) => { ;(m.material as THREE.MeshBasicMaterial).opacity = Math.min(1, (1 - k) * 2.5) })
@@ -610,6 +688,153 @@ export class View {
     }
   }
 
+  private drawWalls(a: Arena): void {
+    const now = wallsOf(a)
+    for (const [tile, w] of this.walls) if (!now.includes(tile)) {
+      this.scene.remove(w.group)
+      for (const m of w.group.children as THREE.Mesh[]) this.free(m)
+      this.walls.delete(tile)
+    }
+    const h = a.on.find(o => o.kind === 'wall')
+    for (const tile of now) {
+      let w = this.walls.get(tile)
+      if (!w) {
+        const face = (g: THREE.BufferGeometry, color: string, shift: number, map: THREE.Texture | null = null) => {
+          const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, map, ...overlay, side: THREE.DoubleSide }))
+          m.renderOrder = 20 + (Math.floor(tile / a.cols) + 0.5) * 2 + shift
+          return m
+        }
+        // Mặt bên và mặt trên: lớp viền đen nằm dưới, lớp màu nhỏ hơn nằm trên
+        const side = (x: number) => [['#2b2a33', 0, 0.001], ['#9a6534', 0.035, 0.002]].map(([c, inset, shift]) => {
+          const k = inset as number
+          return face(new THREE.PlaneGeometry(1 - 2 * k, WALL - 2 * k).rotateY(Math.PI / 2).translate(x, WALL / 2, 0), c as string, shift as number)
+        })
+        const sides = [...side(-0.5), ...side(0.5)]
+        const group = new THREE.Group()
+        group.add(...sides, face(new THREE.PlaneGeometry(1, WALL).translate(0, WALL / 2, 0.5), '#ffffff', 0.003, this.bricks))
+        for (const [c, size, shift] of [['#2b2a33', 1, 0.004], ['#e2ad74', 0.93, 0.005]] as const) group.add(face(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2).translate(0, WALL, 0), c, shift))
+        group.position.set(tile % a.cols + 0.5, 0, Math.floor(tile / a.cols) + 0.5)
+        this.scene.add(group)
+        this.walls.set(tile, w = { group, sides })
+        this.dust(group.position.x, group.position.z + 0.5, 3, false)
+      }
+      // Trồi lên lúc đầu, lún xuống lúc hết giờ
+      w.group.scale.y = Math.max(0.02, Math.min(1, (EVENTS.wall.time - h!.left) / 0.22, h!.left / 0.22))
+      w.sides.forEach((m, n) => { m.visible = (n < 2) === this.look.x < w.group.position.x })
+    }
+  }
+
+  /** Tường vỡ: gạch văng tung tóe. */
+  private rubble(x: number, z: number): void {
+    this.dust(x, z, 3, false)
+    for (let n = 0; n < 9; n++) {
+      const a = (n / 9) * Math.PI * 2
+      const far = 0.8 + (n % 3) * 0.5
+      for (const [size, tint, order] of [[0.34, '#2b2a33', 57], [0.25, n % 2 ? '#c98b52' : '#e2ad74', 57.1]] as const) {
+        this.add(this.flat(new THREE.PlaneGeometry(size, size * 0.7), tint, order, 1), 0.6, (k, m) => {
+          m.quaternion.copy(this.camera.quaternion)
+          m.position.set(x + Math.cos(a) * far * k, 0.6 + 2.6 * k * (1 - k) - 0.6 * k, z + Math.sin(a) * far * k)
+          m.rotateZ(a + (this.reduced ? 0 : k * 6))
+          m.scale.setScalar(1 - k * k * k)
+        })
+      }
+    }
+  }
+
+  /** Dựng đám mây một lần, trong hệ (−1..1) theo chiều ngang màn hình và chiều sâu của sàn. */
+  private buildCloud(): void {
+    for (const [grow, tint, order] of [[0.1, '#2b2a33', 64], [0, '#ffffff', 65]] as const)
+      for (const u of [-0.64, -0.24, 0.2, 0.62]) for (const v of [-0.34, 0.32]) {
+        const m = this.flat(this.disc.clone().rotateX(Math.PI / 2), tint, order, 1)
+        m.userData = { u: u + (v > 0 ? 0.06 : -0.03), v, grow, r: Math.abs(u) > 0.5 ? 0.54 : 0.66 }
+        this.cloud.add(m)
+      }
+    for (const [u, v] of [[-0.45, -0.3], [0.15, -0.42], [0.5, 0.05], [-0.1, 0.3]] as const) {
+      const arc = this.flat(new THREE.RingGeometry(0.26, 0.32, 20, 1, 0.5, 2), '#c3cfdb', 65.1, 1)
+      arc.userData = { u, v, grow: 0, r: 0 }
+      this.cloud.add(arc)
+    }
+    this.cloud.visible = this.rim.visible = false
+    for (const [tint, order] of [['#2b2a33', 66], ['#25a39c', 66.1]] as const) for (let n = 0; n < 4; n++) this.rim.add(this.flat(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), tint, order, 1))
+    this.scene.add(this.cloud, this.rim)
+  }
+
+  /** Mây che kín người bên trong; vòng chân, mũi tên của bạn và mép sàn vẫn hiện trên mây. */
+  private drawCloud(s: State, player: number | null): void {
+    const c = cloudOf(s.arena)
+    this.cloud.visible = this.rim.visible = c !== null
+    const over = c && player !== null && hidden(s.arena, s.f[player]!.x, s.f[player]!.z) ? 60 : 0
+    this.ring.renderOrder = 6 + over
+    this.ring.children[0]!.renderOrder = 7 + over
+    if (!c) return
+    const size = Math.min(1, c.left / 0.5) // tan dần
+    this.cloud.quaternion.copy(this.camera.quaternion)
+    this.cloud.position.set(c.x, 0.7, c.z)
+    for (const m of this.cloud.children) {
+      const { u, v, grow, r } = m.userData as { u: number; v: number; grow: number; r: number }
+      m.position.set(u * c.rx * size, -v * c.rz * Math.sin(PITCH) * size, 0)
+      m.scale.setScalar(Math.max(0.01, (r ? r * c.rz + grow : c.rz * 0.45) * size))
+    }
+    const { cols, rows } = s.arena
+    this.rim.children.forEach((m, n) => {
+      const wide = n < 4 ? 0.2 : 0.1
+      const flat = n % 4 < 2
+      m.position.set(flat ? cols / 2 : n % 2 ? cols + 0.05 : -0.05, 0, flat ? (n % 2 ? rows + 0.05 : -0.05) : rows / 2)
+      m.scale.set(flat ? cols + wide : wide, 1, flat ? wide : rows + wide)
+    })
+    const shade = this.flat(this.disc, '#2b2a33', 5.4, 0.22)
+    shade.position.set(c.x, 0, c.z + 0.4)
+    shade.scale.set(c.rx * size, 1, c.rz * size)
+    this.live.add(shade)
+  }
+
+  /** Một ô vừa rơi: tấm bạt nhỏ dần xuống hố, bụi bung lên. */
+  private crumble(x: number, z: number): void {
+    for (const [size, tint, order] of [[0.96, '#2b2a33', 4.5], [0.86, '#fff8ea', 4.6]] as const) {
+      const m = this.flat(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), tint, order, 1)
+      this.add(m, 0.45, (k, part) => {
+        part.position.set(x, 0, z + 0.1 * k)
+        part.scale.setScalar(1 - k * k)
+        part.rotation.y = this.reduced ? 0 : k * 0.7
+      })
+    }
+    this.dust(x, z, 3, false)
+  }
+
+  /** Sắp có gió: mũi tên trắng trên khắp sàn. Đang thổi: các vệt gió bay ngang; giảm chuyển động thì giữ mũi tên. */
+  private wind(a: Arena, dt: number): void {
+    const h = a.on.find(o => o.kind === 'wind')
+    if (!h) return
+    const turn = Math.atan2(-h.dz, h.dx)
+    if (h.warn > 0 || this.reduced) {
+      const slide = this.reduced ? 0 : (h.warn * 1.2) % 1
+      for (let x = a.cols / 2 % 4; x < a.cols; x += 4) for (let z = a.rows / 2 % 3; z < a.rows; z += 3) {
+        for (const [k, tint, order] of [[2.6, '#2b2a33', 5.6], [1.9, '#ffffff', 5.7]] as const) {
+          const shape = new THREE.Shape([[0.24, 0], [-0.17, -0.25], [-0.07, 0], [-0.17, 0.25]].map(([u, v]) => new THREE.Vector2(u! * k, v! * k)))
+          const m = this.flat(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), tint, order, h.warn > 0 ? 1 : 0.5)
+          m.position.set(x + h.dx * (0.5 - slide), 0, z + h.dz * (0.5 - slide))
+          m.rotation.y = turn
+          this.live.add(m)
+        }
+      }
+      return
+    }
+    this.gust -= dt
+    if (this.gust > 0 || dt === 0) return
+    this.gust = 0.05
+    const x = Math.random() * (a.cols + 4) - 2
+    const z = Math.random() * (a.rows + 4) - 2
+    const front = Math.random() < 0.4 // số ít bay trước mặt mọi người
+    this.gustParts.forEach((g, n) => {
+      const m = this.flat(g, n ? '#ffffff' : '#2b2a33', (front ? 56 : 17) + n * 0.1, 1)
+      m.rotation.y = turn
+      this.add(m, 0.8, (k, part) => {
+        part.position.set(x + h.dx * (k * 5 - 3.5), 0.7, z + h.dz * (k * 5 - 3.5))
+        ;(part.material as THREE.MeshBasicMaterial).opacity = Math.min(1, 2.5 * Math.sin(Math.PI * k)) * (n ? 1 : 0.8)
+      })
+    })
+  }
+
   private add(mesh: THREE.Mesh, life: number, tick: Fx['tick']): void {
     this.scene.add(mesh)
     tick(0, mesh)
@@ -623,7 +848,7 @@ export class View {
 
   private free(m: THREE.Mesh): void {
     if (m.userData.shared) return
-    if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc) m.geometry.dispose()
+    if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc && !this.gustParts.includes(m.geometry)) m.geometry.dispose()
     ;(m.material as THREE.Material).dispose()
   }
 
