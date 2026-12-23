@@ -120,7 +120,7 @@ dialog[open] { display: grid; gap: 20px; padding: 28px 32px 32px; }
 .cards { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; }
 .card { padding: 20px 26px; background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 5px 0 var(--ink); }
 .card ul { padding-left: 20px; } .card li { margin-bottom: 8px; }
-.setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 78px; cursor: pointer; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 68px; cursor: pointer; }
 .setting + .setting { border-top: 3px solid var(--paper-2); }
 .setting b { font: 800 20px/1.2 var(--display); }
 .slider { flex: none; width: 210px; }

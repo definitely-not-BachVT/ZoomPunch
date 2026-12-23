@@ -158,13 +158,9 @@ function brickTexture(): THREE.CanvasTexture {
   return t
 }
 
-/** Vệt gió dài 2 ô dọc +x, lượn nhẹ rồi cuộn ở đầu. */
+/** Vệt gió dọc +x: đuôi lượn nhẹ, đầu là mũi tên để đọc ngay ra chiều thổi. */
 function gustShape(width: number): THREE.BufferGeometry {
-  const at = (k: number): [number, number] => {
-    if (k < 0.7) return [(k / 0.7) * 2, 0.12 * Math.sin((k / 0.7) * Math.PI * 2)]
-    const a = ((k - 0.7) / 0.3) * Math.PI * 1.4
-    return [2 + 0.24 * Math.sin(a), -0.24 + 0.24 * Math.cos(a)]
-  }
+  const at = (k: number): [number, number] => [k * 1.8, 0.2 * Math.sin(k * Math.PI * 2) * (1 - k)]
   const STEPS = 28
   const side = (sign: number) => Array.from({ length: STEPS + 1 }, (_, n) => {
     const k = n / STEPS
@@ -174,7 +170,9 @@ function gustShape(width: number): THREE.BufferGeometry {
     const w = (sign * width * Math.min(1, 0.25 + k * 2)) / 2 // đuôi thon lại
     return new THREE.Vector2(x - ((v - y) / d) * w, y + ((u - x) / d) * w)
   })
-  return new THREE.ShapeGeometry(new THREE.Shape([...side(1), ...side(-1).reverse()])).rotateX(-Math.PI / 2)
+  const rim = width / 2
+  const head = [[1.78 - rim, 0.24 + rim], [2.2 + rim * 1.5, 0], [1.78 - rim, -0.24 - rim]].map(([x, y]) => new THREE.Vector2(x!, y!))
+  return new THREE.ShapeGeometry(new THREE.Shape([...side(1), ...head, ...side(-1).reverse()])).rotateX(-Math.PI / 2)
 }
 
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
@@ -183,6 +181,9 @@ export class View {
   zoom = 1
   focusOn = true
   reduced = false
+  private lite = false
+  /** Cỡ khung vẽ, điểm ảnh CSS. */
+  private readonly size = new THREE.Vector2(1, 1)
   /** Đẩy sân sang phải, dùng ở màn hình chính. Tỉ lệ theo chiều ngang. */
   shift = 0
 
@@ -197,6 +198,9 @@ export class View {
   private readonly actors: Actor[] = []
   private readonly ring: THREE.Mesh
   private readonly beat: THREE.MeshBasicMaterial
+  /** Dấu ✕ ở đúng điểm người chơi sắp đáp. */
+  private readonly cross: THREE.Group
+  private readonly crossInk = new THREE.MeshBasicMaterial({ ...overlay })
   private readonly arrows: THREE.Group[] = []
   private readonly rings: THREE.Mesh[] = []
   private readonly fx: Fx[] = []
@@ -204,6 +208,7 @@ export class View {
   private readonly plane: THREE.BufferGeometry
   private readonly armPlane: THREE.BufferGeometry
   private readonly dustPlane: THREE.BufferGeometry
+  private readonly spare: THREE.MeshBasicMaterial[] = []
   private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
   /** Vệt gió của búa xoay, dựng sẵn một lần: tạo mới mỗi khung hình thì giật. */
   private readonly streakParts = streakParts()
@@ -238,7 +243,20 @@ export class View {
 
     this.beat = new THREE.MeshBasicMaterial({ color: YOU, ...overlay })
     this.ring = this.footRing(this.beat, 1.35)
+    this.cross = this.landingCross()
     this.buildCloud()
+  }
+
+  private landingCross(): THREE.Group {
+    const group = new THREE.Group()
+    for (const [w, material, order] of [[0.27, new THREE.MeshBasicMaterial({ color: '#ffffff', ...overlay }), 9.2], [0.15, this.crossInk, 9.3]] as const) for (const turn of [1, -1]) {
+      const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.72 + w, w).rotateX(-Math.PI / 2), material)
+      bar.rotation.y = (turn * Math.PI) / 4
+      bar.renderOrder = order
+      group.add(bar)
+    }
+    this.scene.add(group)
+    return group
   }
 
   /** Vòng dưới chân, viền đen. */
@@ -300,7 +318,11 @@ export class View {
   }
 
   private flat(geometry: THREE.BufferGeometry, color: string, order: number, opacity: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
-    const m = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, opacity, ...overlay }))
+    // Dùng lại chất liệu đã thả: tạo mới mỗi khung hình thì máy yếu giật
+    const material = this.spare.pop() ?? new THREE.MeshBasicMaterial({ ...overlay, userData: { flat: true } })
+    material.color.set(color)
+    material.opacity = opacity
+    const m = new THREE.Mesh(geometry, material)
     m.renderOrder = order
     return m
   }
@@ -355,8 +377,17 @@ export class View {
     if (i === 0) this.beacon = true
   }
 
+  /** Đồ họa nhẹ: vẽ ít điểm ảnh hơn, bớt bụi, vệt bay và vệt gió. Không bớt cảnh báo nào. */
+  get light(): boolean { return this.lite }
+  set light(on: boolean) {
+    if (on === this.lite) return
+    this.lite = on
+    this.resize(this.size.x, this.size.y)
+  }
+
   resize(width: number, height: number): void {
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+    this.size.set(width, height)
+    this.renderer.setPixelRatio(Math.min(this.lite ? 1 : 2, window.devicePixelRatio))
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
   }
@@ -456,7 +487,7 @@ export class View {
 
     const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
-    this.danger = false
+    this.danger = this.cross.visible = false
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
       const air = landIn(me)
@@ -473,7 +504,13 @@ export class View {
       // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp; sắp đáp vào chỗ rơi thì đỏ
       this.beat.color.set(!me.stun && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : this.danger ? '#cf3527' : YOU)
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
-      else this.floor.setTarget(x, z)
+      else {
+        this.floor.setTarget(x, z)
+        this.cross.visible = true
+        this.cross.position.set(x, 0, z)
+        const out = x < 0 || z < 0 || x >= s.arena.cols || z >= s.arena.rows
+        this.crossInk.color.set(this.danger || out ? '#cf3527' : YOU)
+      }
     } else this.floor.setTarget(null)
 
     for (const tile of this.floor.sync(s.arena)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
@@ -491,7 +528,7 @@ export class View {
   /** Vị trí trên màn hình (điểm ảnh CSS), để đặt chữ và nhãn. */
   project(x: number, y: number, z: number): { x: number; y: number } {
     const v = new THREE.Vector3(x, y, z).project(this.camera)
-    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
+    const { x: w, y: h } = this.size
     return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }
   }
 
@@ -590,7 +627,7 @@ export class View {
     if (f.launched && !a.pit) {
       a.trail -= dt
       if (a.trail <= 0) {
-        a.trail = 0.025
+        a.trail = this.lite ? 0.06 : 0.025
         const dot = this.flat(new THREE.CircleGeometry(0.11, 14), a.trailColor, 15, 1)
         dot.position.set(p.x, p.y + 0.5, p.z)
         this.add(dot, 0.45, (k, m) => { m.quaternion.copy(this.camera.quaternion); m.scale.setScalar(1 - k) })
@@ -881,7 +918,7 @@ export class View {
     }
     this.gust -= dt
     if (this.gust > 0 || dt === 0) return
-    this.gust = h.warn > 0 ? 0.05 + 0.1 * h.warn : 0.05 // vài vệt gió tới trước, dày dần
+    this.gust = h.warn > 0 ? 0.05 + 0.1 * h.warn : this.lite ? 0.12 : 0.05 // vài vệt gió tới trước, dày dần
     const x = Math.random() * (a.cols + 4) - 2
     const z = Math.random() * (a.rows + 4) - 2
     const front = Math.random() < 0.4 // số ít bay trước mặt mọi người
@@ -909,11 +946,13 @@ export class View {
   private free(m: THREE.Mesh): void {
     if (m.userData.shared) return
     if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc && !this.gustParts.includes(m.geometry)) m.geometry.dispose()
-    ;(m.material as THREE.Material).dispose()
+    const material = m.material as THREE.MeshBasicMaterial
+    if (material.userData.flat) this.spare.push(material)
+    else material.dispose()
   }
 
   private dust(x: number, z: number, level: 1 | 2 | 3, ice: boolean, delay = 0): void {
-    if (this.reduced && level < 3) return
+    if ((this.reduced || this.lite) && level < 3) return
     const mesh = new THREE.Mesh(this.dustPlane, new THREE.MeshBasicMaterial({ map: this.textures.get(`dust-${ice ? 'ice-' : ''}${level}`)!, ...overlay }))
     mesh.position.set(x, 0, z)
     mesh.renderOrder = 19 + z * 2
@@ -1012,7 +1051,7 @@ export class View {
 
   private moveCamera(at: { x: number; y: number; z: number }[], player: number | null, away: boolean, dt: number): void {
     const { cols, rows } = MODES[this.mode]
-    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
+    const { x: w, y: h } = this.size
     let { zoom } = this
     // Dưới 1 lần thì nhìn giữa sàn; trên 1 lần thì đi theo người chơi
     let x = cols / 2

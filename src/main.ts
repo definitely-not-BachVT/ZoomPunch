@@ -18,7 +18,7 @@ const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${s
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, events: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
+const settings = { zoom: 1, focus: true, events: true, light: false, autoLight: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -34,12 +34,14 @@ function applySettings(): void {
   view.zoom = mode === 'menu' ? (match ? 0.85 : 1) : settings.zoom
   view.focusOn = settings.focus
   view.reduced = settings.reduced
+  view.light = settings.light
   document.body.classList.toggle('reduced', settings.reduced)
   document.body.classList.toggle('far', mode !== 'menu' && settings.zoom < 0.8)
   setVolume(settings.volume)
   $<HTMLInputElement>('set-zoom').value = String(settings.zoom)
   $<HTMLInputElement>('set-focus').checked = settings.focus
   $<HTMLInputElement>('set-events').checked = settings.events
+  $<HTMLInputElement>('set-light').checked = settings.light
   $<HTMLInputElement>('set-reduced').checked = settings.reduced
   $<HTMLInputElement>('set-volume').value = String(settings.volume)
   try { localStorage.setItem('propunch', JSON.stringify(settings)) } catch { /* không lưu được thì thôi */ }
@@ -393,6 +395,11 @@ function wire(): void {
     applySettings()
     if (mode === 'menu') start('menu') // đang đánh dở thì để ván sau
   })
+  $('set-light').addEventListener('change', e => {
+    settings.light = (e.target as HTMLInputElement).checked
+    settings.autoLight = false // người chơi đã tự chọn thì không tự đổi nữa
+    applySettings()
+  })
   $('set-reduced').addEventListener('change', e => { settings.reduced = (e.target as HTMLInputElement).checked; applySettings() })
   $('set-volume').addEventListener('input', e => { settings.volume = Number((e.target as HTMLInputElement).value); applySettings() })
 
@@ -417,11 +424,24 @@ function wire(): void {
   addEventListener('resize', () => view.resize(innerWidth, innerHeight))
 }
 
+/** Máy chạy dưới 45 khung hình/giây suốt 4 giây chơi thì tự bật đồ họa nhẹ. */
+let slow = 0
+let smooth = 1 / 60
+function watchSpeed(gap: number): void {
+  if (mode !== 'play' || paused || settings.light || !settings.autoLight || gap > 0.5) return // khựng lâu là do chuyển thẻ, không phải máy yếu
+  smooth += (gap - smooth) * 0.05
+  slow = smooth > 1 / 45 ? slow + gap : 0
+  if (slow < 4) return
+  settings.light = true
+  applySettings()
+}
+
 let last = 0
 function frame(now: number): void {
   requestAnimationFrame(frame)
   // Khựng lâu thì bỏ qua phần thời gian thừa, không chạy bù
   const dt = Math.min(0.1, (now - last) / 1000)
+  watchSpeed((now - last) / 1000)
   last = now
   if (!paused) for (clock += dt; clock >= DT; clock -= DT) tick()
   view.render(state, before, clock / DT, paused ? 0 : dt, mode === 'menu' ? null : 0)
