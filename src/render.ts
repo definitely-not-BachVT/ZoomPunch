@@ -1,6 +1,7 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
-import { CHARACTERS, COLS, ROWS, TIMED, tileAt, type CharId, type Slot } from './data.ts'
+import { CHARACTERS, MODES, TIMED, tileAt, type CharId, type Mode, type Slot } from './data.ts'
+import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
 import { isChanneling, landIn, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
 
@@ -12,6 +13,8 @@ const ART = { x: -130, y: -190, w: 260, h: 210, tile: 88 }
 const ARM_ART = { x: -160, y: -60, w: 410, h: 120, tile: 88 }
 const DUST_ART = { x: -180, y: -90, w: 360, h: 130, tile: 110 }
 export const ZOOM = { min: 0.4, max: 2.5 }
+/** Màu từng người theo thứ tự; người chơi luôn đứng đầu. */
+export const COLORS = ['#25a39c', '#cf3527', '#7a4bc0', '#ee8420'] as const
 
 const urls = import.meta.glob<string>('./assets/*.svg', { eager: true, query: '?url', import: 'default' })
 export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
@@ -80,42 +83,64 @@ export class View {
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(28, 1, 1, 80)
   private readonly textures = new Map<string, THREE.Texture>()
-  private readonly floor: Floor
+  private mode: Mode = 'duel'
+  private floor!: Floor
+  private readonly floors = new Map<Mode, Floor>()
+  private readonly under: THREE.Mesh
   private readonly actors: Actor[] = []
   private readonly ring: THREE.Mesh
   private readonly beat: THREE.MeshBasicMaterial
   private readonly arrows: THREE.Group[] = []
+  private readonly rings: THREE.Mesh[] = []
   private readonly fx: Fx[] = []
   private readonly live = new THREE.Group()
   private readonly plane: THREE.BufferGeometry
   private readonly armPlane: THREE.BufferGeometry
   private readonly dustPlane: THREE.BufferGeometry
   private readonly disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2)
-  private readonly look = { x: COLS / 2, z: ROWS / 2, zoom: 1 }
+  private readonly look = { x: MODES.duel.cols / 2, z: MODES.duel.rows / 2, zoom: 1 }
   private focus: { who: number; left: number } | null = null
   private shake = 0
 
   private constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setClearColor(0, 0)
-    this.floor = new Floor(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const art = (a: typeof ART) => new THREE.PlaneGeometry(a.w / a.tile, a.h / a.tile).translate((a.x + a.w / 2) / a.tile, -(a.y + a.h / 2) / a.tile, 0)
     this.plane = art(ART)
     this.armPlane = art(ARM_ART)
     this.dustPlane = art(DUST_ART)
 
-    const under = this.flat(this.disc, '#9fd0d5', 0, 1)
-    under.scale.set(COLS * 0.47, 1, 1.1)
-    under.position.set(COLS / 2, -1.6, ROWS + 0.6)
-    this.scene.add(under, this.floor.group, this.live)
+    this.under = this.flat(this.disc, '#9fd0d5', 0, 1)
+    this.scene.add(this.under, this.live)
+    this.setArena('duel')
 
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2b2a33', ...overlay }))
     this.beat = new THREE.MeshBasicMaterial({ color: '#127a75', ...overlay })
-    const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), this.beat)
-    this.ring.renderOrder = 6
+    this.ring = this.footRing(this.beat)
+  }
+
+  /** Vòng dưới chân, viền đen. */
+  private footRing(material: THREE.MeshBasicMaterial): THREE.Mesh {
+    const ring = this.flat(new THREE.RingGeometry(0.42, 0.58, 40).rotateX(-Math.PI / 2), '#2b2a33', 6, 1)
+    const inner = new THREE.Mesh(new THREE.RingGeometry(0.455, 0.545, 40).rotateX(-Math.PI / 2), material)
     inner.renderOrder = 7
-    this.ring.add(inner)
-    this.scene.add(this.ring)
+    ring.add(inner)
+    this.scene.add(ring)
+    return ring
+  }
+
+  private setArena(mode: Mode): void {
+    const { cols, rows } = MODES[mode]
+    this.mode = mode
+    let floor = this.floors.get(mode)
+    if (!floor) {
+      floor = new Floor(mode, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
+      this.floors.set(mode, floor)
+      this.scene.add(floor.group)
+    }
+    this.floor = floor
+    for (const f of this.floors.values()) f.group.visible = f === floor
+    this.under.scale.set(cols * 0.47, 1, 1.1)
+    this.under.position.set(cols / 2, -1.6, rows + 0.6)
   }
 
   /** Tải và vẽ sẵn mọi hình trước khi vào game, để lần đầu ra chiêu không bị khựng. */
@@ -165,16 +190,26 @@ export class View {
   }
 
   /** Bắt đầu trận mới với chừng này người. */
-  reset(count = 2): void {
+  reset(mode: Mode, count: number): void {
+    this.setArena(mode)
     while (this.actors.length < count) {
-      this.arrows.push(this.actors.length === 0 ? this.arrow('#25a39c', false) : this.arrow('#cf3527', true))
+      const n = this.actors.length
+      this.arrows.push(this.arrow(COLORS[n]!, n > 0))
+      this.rings.push(this.footRing(new THREE.MeshBasicMaterial({ color: COLORS[n]!, ...overlay })))
       this.actors.push(this.actor())
     }
     this.actors.forEach((a, i) => { for (const m of [a.mesh, a.arm, a.shadow, this.arrows[i]!]) m.visible = i < count })
     this.focus = null
     this.shake = 0
     for (const f of this.fx.splice(0)) this.drop(f)
-    for (const a of this.actors) { a.poseLeft = 0; a.since = 9 }
+    this.actors.forEach((_, i) => this.spawn(i))
+  }
+
+  /** Người này vừa hiện ra ở chỗ mới. */
+  spawn(i: number): void {
+    const a = this.actors[i]!
+    a.poseLeft = 0
+    a.since = 9
   }
 
   resize(width: number, height: number): void {
@@ -201,7 +236,7 @@ export class View {
         for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || z) this.floor.dent(e.x + x, e.z + z, x && z ? 0.06 : 0.12, c.dwell)
       }
       this.shake = Math.max(this.shake, FEEL[c.id].jolt)
-      this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z) === 'i')
+      this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z, this.mode) === 'i')
     } else if (e.type === 'timed') {
       this.blast(e.x, e.z, 0.9)
     } else if (e.type === 'strike') {
@@ -238,8 +273,13 @@ export class View {
       g.position.set(at[i]!.x + dx * r, 0, at[i]!.z + dz * r)
       g.rotation.y = Math.atan2(-dz, dx)
       g.scale.setScalar(size)
+      // Đấu nhiều người thì ai cũng có vòng chân màu riêng; người chơi đã có vòng báo nhịp
+      const ring = this.rings[i]!
+      ring.visible = this.mode === 'deathmatch' && !f.falling && i !== player
+      ring.position.set(at[i]!.x, 0, at[i]!.z)
     })
-    this.telegraphs(s, at)
+    for (let i = s.f.length; i < this.rings.length; i++) this.rings[i]!.visible = false
+    this.telegraphs(s, at, player)
     this.waves(s)
 
     const me = player === null ? null : s.f[player]!
@@ -266,7 +306,7 @@ export class View {
       f.t += dt
       if (f.t >= f.life) { this.drop(f); this.fx.splice(n, 1) } else f.tick(f.t / f.life, f.mesh)
     }
-    this.moveCamera(at, player, dt)
+    this.moveCamera(at, player, me?.falling ?? false, dt)
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -315,7 +355,7 @@ export class View {
     if (show?.tilt) a.mesh.rotateZ(-show.tilt * dx * (this.reduced ? 0.4 : 1))
     if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * flip)
     // Rơi phía sau hoặc hai bên thì bị sàn che
-    a.mesh.renderOrder = f.falling && p.z < ROWS ? 0.5 : 20 + p.z * 2 + i * 0.1
+    a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1
     a.mesh.visible = p.y > -14
     a.arm.visible = arm !== null && a.mesh.visible
     if (arm) {
@@ -340,6 +380,7 @@ export class View {
     a.shadow.scale.set(r, 1, r)
 
     if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
+    if (f.shield > 0 && !f.falling) this.bubble(p, a.mesh.renderOrder, f.shield > RULES.shield)
     if (f.launched) {
       a.trail -= dt
       if (a.trail <= 0) {
@@ -351,8 +392,23 @@ export class View {
     }
   }
 
+  /** Bong bóng miễn đẩy của người vừa hồi sinh. dropping: còn đang rơi xuống, vẽ thêm vòng báo chỗ đáp. */
+  private bubble(p: { x: number; y: number; z: number }, order: number, dropping: boolean): void {
+    for (const [g, tint, shift, opacity] of [[new THREE.CircleGeometry(0.92, 40), '#ffffff', 0.2, 0.3], [new THREE.RingGeometry(0.92, 1.04, 40), '#2b2a33', 0.21, 1], [new THREE.RingGeometry(0.92, 1, 40), '#ffffff', 0.22, 1]] as const) {
+      const m = this.flat(g, tint, order + shift, opacity)
+      m.quaternion.copy(this.camera.quaternion)
+      m.position.set(p.x, p.y + 0.62, p.z)
+      this.live.add(m)
+    }
+    if (dropping) for (let n = 0; n < 8; n++) {
+      const dash = this.flat(new THREE.RingGeometry(0.95, 1.1, 8, 1, (n * Math.PI) / 4, 0.5).rotateX(-Math.PI / 2), '#ffffff', 5.5, 1)
+      dash.position.set(p.x, 0, p.z)
+      this.live.add(dash)
+    }
+  }
+
   /** Vùng sắp trúng hiện trên sàn lúc diễn và đầy dần tới khi ra đòn: của bạn màu xanh dương, của máy màu đỏ. */
-  private telegraphs(s: State, at: { x: number; y: number; z: number }[]): void {
+  private telegraphs(s: State, at: { x: number; y: number; z: number }[], player: number | null): void {
     s.f.forEach((f, i) => {
       const act = f.act
       if (!act) return
@@ -363,6 +419,8 @@ export class View {
       const color = i === 0 ? '#2f8fe0' : '#cf3527'
       const k = act.phase === 'windup' ? Math.min(1, act.t / skill.windup) : 1
       const p = skill.kind === 'leap' ? { x: act.tx, z: act.tz } : at[i]!
+      // Đấu nhiều người: chỉ vẽ vùng của người khác khi nó với tới gần bạn, cho đỡ rối
+      if (this.mode === 'deathmatch' && player !== null && i !== player && Math.hypot(p.x - at[player]!.x, p.z - at[player]!.z) > skill.range + 3) return
       const put = (g: THREE.BufferGeometry, tint: string, order: number, opacity: number, size: number) => {
         const m = this.flat(g, tint, order, opacity)
         m.position.set(p.x, 0, p.z)
@@ -395,7 +453,7 @@ export class View {
       const d = w.dist - back
       const x = w.x + w.dx * d
       const z = w.z + w.dz * d
-      if (d < 0 || tileAt(x, z) === undefined) continue
+      if (d < 0 || tileAt(x, z, this.mode) === undefined) continue
       const k = 1 - back * 0.3
       for (const [color, grow, order] of [['#2b2a33', 0.07, 9], ['#cf3527', 0, 10]] as const) {
         const arc = this.flat(new THREE.RingGeometry(1.9 - grow, 2.12 + grow, 24, 1, -0.8 * k - grow / 2, 1.6 * k + grow).translate(-2, 0, 0).rotateX(-Math.PI / 2), color, order, 1)
@@ -518,12 +576,21 @@ export class View {
     }
   }
 
-  private moveCamera(at: { x: number; y: number; z: number }[], player: number | null, dt: number): void {
+  private moveCamera(at: { x: number; y: number; z: number }[], player: number | null, away: boolean, dt: number): void {
+    const { cols, rows } = MODES[this.mode]
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
     let { zoom } = this
     // Dưới 1 lần thì nhìn giữa sàn; trên 1 lần thì đi theo người chơi
-    let x = COLS / 2
-    let z = ROWS / 2 + 0.6
-    if (player !== null && zoom > 1) {
+    let x = cols / 2
+    let z = rows / 2 + 0.6
+    if (player !== null && this.mode === 'deathmatch') {
+      zoom *= 1.13
+      // Sàn rộng hơn màn hình: đi theo người chơi nhưng không ra quá mép sàn; rơi rồi thì đứng yên chờ hồi sinh
+      const tile = Math.min(w / 21.3, h / 12) * zoom
+      const follow = (p: number, mid: number, half: number) => mid + Math.max(-1, Math.min(1, (p - mid) / Math.max(1e-6, half))) * Math.max(0, half)
+      x = away ? this.look.x : follow(at[player]!.x, x, cols / 2 + 2.5 - w / 2 / tile)
+      z = away ? this.look.z : follow(at[player]!.z, z, rows / 2 + 2.5 - h / 2 / tile / Math.sin(PITCH))
+    } else if (player !== null && zoom > 1) {
       const k = Math.min(1, (zoom - 1) / 0.6)
       x += (at[player]!.x - x) * k
       z += (at[player]!.z - z) * k
@@ -536,12 +603,11 @@ export class View {
       z = p.z - Math.max(-3, Math.min(0, p.y)) * 0.6
       if (this.focus.left <= 0) this.focus = null
     }
-    const k = ease(this.focus ? 7 : 10, dt)
+    const k = ease(this.focus ? 7 : this.mode === 'deathmatch' ? 5 : 10, dt)
     this.look.x += (x - this.look.x) * k
     this.look.z += (z - this.look.z) * k
     this.look.zoom += (zoom - this.look.zoom) * k
 
-    const { clientWidth: w, clientHeight: h } = this.renderer.domElement
     this.shake = Math.max(0, this.shake - dt * 4)
     const jolt = this.reduced ? 0 : this.shake * 0.09 * Math.sin(this.shake * 40)
     // Đổi tiêu cự thay vì lùi máy quay, nên phối cảnh giống nhau ở mọi mức nhìn

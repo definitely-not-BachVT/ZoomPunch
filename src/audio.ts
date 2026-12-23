@@ -69,6 +69,12 @@ export const sound = {
   ult: () => { noise(0.5, 0.9, 700); tone(160, 40, 0.5, 0.6) },
   hit: (speed: number) => { noise(0.1, Math.min(0.8, 0.2 + speed * 0.1), 1200); tone(220, 90, 0.14, Math.min(0.6, 0.15 + speed * 0.08), 'square') },
   fall: () => tone(700, 90, 0.9, 0.35, 'triangle'),
+  kill: () => { tone(520, 780, 0.12, 0.24, 'triangle'); tone(780, 1170, 0.18, 0.2, 'triangle', 0.09) },
+  /** Double, Triple, Quad: càng nhiều mạng càng nhiều nốt. */
+  multi: (count: number) => { for (let n = 0; n <= count; n++) { const f = 440 * 1.26 ** n; tone(f, f * 1.03, 0.2, 0.24, 'square', n * 0.08) } },
+  firstBlood: () => { tone(196, 98, 0.6, 0.35, 'sawtooth'); tone(784, 1047, 0.4, 0.22, 'triangle', 0.12) },
+  revenge: () => { tone(330, 220, 0.14, 0.3, 'sawtooth'); tone(660, 880, 0.32, 0.26, 'triangle', 0.14) },
+  respawn: () => tone(1100, 420, 0.5, 0.14),
   win: () => [523, 659, 784, 1047].forEach((f, n) => tone(f, f, 0.28, 0.3, 'triangle', n * 0.12)),
   lose: () => [392, 330, 262].forEach((f, n) => tone(f, f, 0.32, 0.3, 'triangle', n * 0.16)),
 }

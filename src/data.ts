@@ -160,10 +160,10 @@ const BIG_ARENA = [
   '.....................',
 ]
 export type Mode = 'duel' | 'deathmatch'
-/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power, cd: nhân lực và thời gian hồi của K, L, Ult. */
-export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: number; cd: number }> = {
-  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: 1, cd: 1 },
-  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: 1.5, cd: 0.6 },
+/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. */
+export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1 },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6 },
 }
 export const tileAt = (x: number, z: number, mode: Mode = 'duel'): string | undefined => MODES[mode].tiles[Math.floor(z)]?.[Math.floor(x)]
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5 }

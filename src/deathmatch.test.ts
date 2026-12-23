@@ -126,7 +126,7 @@ test('Deathmatch: K, L, Ult mạnh và hồi nhanh hơn, đánh thường giữ 
     return 0
   }
   const [a, b] = [speed(createState('ta', 'ta'), 1), speed(createMatch('deathmatch', ['ta', 'ta']), 1)]
-  assert.ok(a > 0 && Math.abs(b / a - 1.5) < 1e-9)
+  assert.ok(a > 0 && Math.abs(b / a - MODES.deathmatch.power.ta) < 1e-9)
   assert.equal(speed(createState('ta', 'ta'), 0), speed(createMatch('deathmatch', ['ta', 'ta']), 0))
 })
 

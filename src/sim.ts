@@ -476,7 +476,7 @@ function resolve(s: State, hits: Hit[]): void {
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
     if (!basic) f.combo = f.launched ? f.combo + 1 : 1
     const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
-    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power) * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
+    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)

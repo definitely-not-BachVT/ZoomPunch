@@ -1,6 +1,6 @@
-// Sàn bạt nhún: 153 tấm bạt gộp trong một lần vẽ, chỉ cập nhật đỉnh của những ô đang lõm.
+// Sàn bạt nhún: mọi tấm bạt gộp trong một lần vẽ, chỉ cập nhật đỉnh của những ô đang lõm.
 import * as THREE from 'three'
-import { ARENA, COLS, ROWS } from './data.ts'
+import { MODES, type Mode } from './data.ts'
 
 const INK = '#2b2a33'
 const FRAME = '#25a39c'
@@ -114,41 +114,45 @@ export class Floor {
   private readonly dents = new Map<number, Dent>()
   private target = -1
 
-  constructor(anisotropy: number) {
+  private readonly mode: Mode
+
+  constructor(mode: Mode, anisotropy: number) {
+    this.mode = mode
+    const { cols, rows } = MODES[mode]
     const flat = (w: number, d: number, color: string, order: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color, ...LAYER }))
       m.rotation.x = -Math.PI / 2
-      m.position.set(COLS / 2, 0, ROWS / 2)
+      m.position.set(cols / 2, 0, rows / 2)
       m.renderOrder = order
       this.group.add(m)
       return m
     }
-    flat(COLS + 2 * EDGE + 0.1, ROWS + 2 * EDGE + 0.1, INK, 2)
-    flat(COLS + 2 * EDGE, ROWS + 2 * EDGE, FRAME, 3)
+    flat(cols + 2 * EDGE + 0.1, rows + 2 * EDGE + 0.1, INK, 2)
+    flat(cols + 2 * EDGE, rows + 2 * EDGE, FRAME, 3)
 
     const map = toTexture(drawFront(), anisotropy)
     map.wrapS = THREE.RepeatWrapping
-    map.repeat.x = COLS
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(COLS + 2 * EDGE + 0.1, DEPTH), new THREE.MeshBasicMaterial({ map, ...LAYER }))
-    front.position.set(COLS / 2, -DEPTH / 2, ROWS + EDGE + 0.05)
+    map.repeat.x = cols
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(cols + 2 * EDGE + 0.1, DEPTH), new THREE.MeshBasicMaterial({ map, ...LAYER }))
+    front.position.set(cols / 2, -DEPTH / 2, rows + EDGE + 0.05)
     front.renderOrder = 1
     this.group.add(front)
 
-    const count = COLS * ROWS * N * N
+    const count = cols * rows * N * N
     const position = new Float32Array(count * 3)
     const uv = new Float32Array(count * 2)
     const index: number[] = []
-    for (let t = 0; t < COLS * ROWS; t++) for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
+    for (let t = 0; t < cols * rows; t++) for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
       const k = (t * N + b) * N + a
-      position[k * 3] = (t % COLS) + CUTS[a]!
-      position[k * 3 + 2] = Math.floor(t / COLS) + CUTS[b]!
+      position[k * 3] = (t % cols) + CUTS[a]!
+      position[k * 3 + 2] = Math.floor(t / cols) + CUTS[b]!
       if (a < N - 1 && b < N - 1) index.push(k, k + N, k + 1, k + 1, k + N, k + N + 1)
     }
     this.geometry.setAttribute('position', new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage))
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     this.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage))
     this.geometry.setIndex(index)
-    for (let t = 0; t < COLS * ROWS; t++) this.paint(t, this.kind(t))
+    for (let t = 0; t < cols * rows; t++) this.paint(t, this.kind(t))
     const mats = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({ map: toTexture(drawTiles(), anisotropy), vertexColors: true, ...LAYER }))
     mats.frustumCulled = false
     mats.renderOrder = 4
@@ -156,7 +160,8 @@ export class Floor {
   }
 
   private kind(tile: number): number {
-    return KINDS.indexOf(ARENA[Math.floor(tile / COLS)]![tile % COLS] as '.')
+    const { tiles, cols } = MODES[this.mode]
+    return KINDS.indexOf(tiles[Math.floor(tile / cols)]![tile % cols] as '.')
   }
 
   private paint(tile: number, kind: number): void {
@@ -167,7 +172,8 @@ export class Floor {
 
   /** Tô vàng ô sắp đáp; null là không tô ô nào. */
   setTarget(x: number | null, z = 0): void {
-    const tile = x === null || x < 0 || z < 0 || x >= COLS || z >= ROWS ? -1 : Math.floor(z) * COLS + Math.floor(x)
+    const { cols, rows } = MODES[this.mode]
+    const tile = x === null || x < 0 || z < 0 || x >= cols || z >= rows ? -1 : Math.floor(z) * cols + Math.floor(x)
     if (tile === this.target) return
     if (this.target >= 0) this.paint(this.target, this.kind(this.target))
     if (tile >= 0) this.paint(tile, 3)
@@ -176,8 +182,9 @@ export class Floor {
 
   /** hold: thời gian lún, khớp với lúc nhân vật còn trên bạt. */
   dent(x: number, z: number, depth: number, hold: number): void {
-    if (x < 0 || z < 0 || x >= COLS || z >= ROWS) return
-    const tile = Math.floor(z) * COLS + Math.floor(x)
+    const { cols, rows } = MODES[this.mode]
+    if (x < 0 || z < 0 || x >= cols || z >= rows) return
+    const tile = Math.floor(z) * cols + Math.floor(x)
     const now = this.dents.get(tile)
     if (now && now.t < now.hold && now.depth > depth) return // hai người cùng ô: giữ độ lõm lớn hơn
     this.dents.set(tile, { depth, hold, t: 0 })
