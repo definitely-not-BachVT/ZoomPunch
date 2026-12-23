@@ -1,5 +1,6 @@
 // Sinh ra từ design/scripts/game_assets.py. Nét 24 × 24, dùng currentColor.
 export const ICONS: Record<string, string> = {
+  "nut": "<path d=\"M3 3h18v18H3ZM13 3l-3 6l4 3l-4 4l2 5M10 9L5 11M14 12l5 3\"/>",
   "tuong": "<path d=\"M3 5h18v15H3ZM3 10h18M3 15h18M9 5v5M15 10v5M9 15v5\"/>",
   "may": "<path d=\"M6.5 15.5a4 4 0 0 1 .5-8a5.5 5.5 0 0 1 10.3 1.2a3.5 3.5 0 0 1 .2 6.8ZM12 14l-2 4h4l-2 4\"/>",
   "dat": "<path d=\"M2 12h3l2-6l3.5 13l3.5-15l3 11l1.5-3H22\"/>",

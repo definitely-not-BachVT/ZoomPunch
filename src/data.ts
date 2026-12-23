@@ -181,8 +181,8 @@ export type EventKind = 'wind' | 'quake' | 'wall' | 'storm'
 export const WARN = 2
 /** Biến cố trên sàn. time: kéo dài bao lâu; speed: gió đẩy mọi người, ô/giây, phải chậm hơn người đi chậm nhất; hop: nảy cao gấp chừng này; min, max: số khối tường; bounce: văng vào tường thì bật lại với phần tốc độ này. */
 export const EVENTS = {
-  wind: { name: 'Gió', icon: 'gio', time: 5, speed: 0.8 },
-  quake: { name: 'Động đất', icon: 'dat', time: 2, hop: 1.4 },
-  wall: { name: 'Tường', icon: 'tuong', time: 10, min: 2, max: 4, bounce: 0.5 },
-  storm: { name: 'Mây bão', icon: 'may', time: 6 },
+  wind: { name: 'Gió', icon: 'gio', desc: 'Đẩy mọi người theo hướng mũi tên. Đánh xuôi gió thì văng xa hơn.', time: 5, speed: 0.8 },
+  quake: { name: 'Động đất', icon: 'dat', desc: 'Mọi người nảy cao hơn. Ô đỏ nứt rơi xuống, 8 giây sau mọc lại.', time: 2, hop: 1.4 },
+  wall: { name: 'Tường', icon: 'tuong', desc: 'Mọc lên ở ô đỏ. Chặn người và kỹ năng, văng vào thì bật lại. Ult phá được.', time: 10, min: 2, max: 4, bounce: 0.5 },
+  storm: { name: 'Mây bão', icon: 'may', desc: 'Che người bên trong. Vòng chân của bạn vẫn hiện, máy cũng không thấy bạn.', time: 6 },
 } as const satisfies Record<EventKind, { name: string; icon: string; time: number } & Record<string, unknown>>

@@ -18,7 +18,7 @@ const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${s
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
+const settings = { zoom: 1, focus: true, events: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -39,6 +39,7 @@ function applySettings(): void {
   setVolume(settings.volume)
   $<HTMLInputElement>('set-zoom').value = String(settings.zoom)
   $<HTMLInputElement>('set-focus').checked = settings.focus
+  $<HTMLInputElement>('set-events').checked = settings.events
   $<HTMLInputElement>('set-reduced').checked = settings.reduced
   $<HTMLInputElement>('set-volume').value = String(settings.volume)
   try { localStorage.setItem('propunch', JSON.stringify(settings)) } catch { /* không lưu được thì thôi */ }
@@ -68,7 +69,7 @@ function start(next: 'menu' | 'play'): void {
   // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
   const foes = dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
   const seed = Math.floor(Math.random() * 2 ** 31)
-  state = createMatch(settings.match, [settings.char, ...foes], seed)
+  state = createMatch(settings.match, [settings.char, ...foes], settings.events ? seed : undefined)
   match = dm ? createDeathmatch(state.f.length) : null
   before = structuredClone(state)
   const random = rng(seed)
@@ -341,6 +342,9 @@ function showHow(): void {
   const c = CHARACTERS[settings.char]
   $('how-skills').innerHTML = `<h3>${c.name}</h3>` + c.skills.map((s, n) =>
     `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? 'J' : icon(s.id, 26)}</span><div><b>${s.name} (${LETTERS[n]})</b><small>${s.desc}</small></div></div>`).join('')
+  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông ba lần.' }
+  $('how-events').innerHTML = '<h3>Sàn biến động</h3><p>Mỗi ván một mặt sàn khác. Biến cố nào cũng báo trước 2 giây. Tắt được trong Cài đặt.</p><div>' + [...Object.values(EVENTS), crack].map(e =>
+    `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
   $('how-points').innerHTML = pointsHtml()
   $<HTMLDialogElement>('how').showModal()
 }
@@ -379,6 +383,11 @@ function wire(): void {
 
   $('set-zoom').addEventListener('input', e => setZoom(Number((e.target as HTMLInputElement).value)))
   $('set-focus').addEventListener('change', e => { settings.focus = (e.target as HTMLInputElement).checked; applySettings() })
+  $('set-events').addEventListener('change', e => {
+    settings.events = (e.target as HTMLInputElement).checked
+    applySettings()
+    if (mode === 'menu') start('menu') // đang đánh dở thì để ván sau
+  })
   $('set-reduced').addEventListener('change', e => { settings.reduced = (e.target as HTMLInputElement).checked; applySettings() })
   $('set-volume').addEventListener('input', e => { settings.volume = Number((e.target as HTMLInputElement).value); applySettings() })
 
