@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Nảy không ngừng, canh đúng nhịp, đẩy đối thủ văng khỏi sàn.">
 <title>ProPunch</title>
 <link rel="icon" href="/src/assets/loxo-face.svg" type="image/svg+xml">
@@ -21,8 +21,10 @@
   <fieldset id="modes"><legend class="hidden">Chọn chế độ</legend>
     <label class="choice"><input class="hidden" type="radio" name="match" value="duel"><span><span class="name">1 đấu 1</span><small>Đẩy máy khỏi sàn</small></span></label>
     <label class="choice"><input class="hidden" type="radio" name="match" value="deathmatch"><span><span class="name">Deathmatch</span><small>4 người, 3 phút</small></span></label>
+    <label class="choice duo-only"><input class="hidden" type="radio" name="match" value="duo"><span><span class="name">2 người</span><small>Chung một bàn phím, đẩy nhau khỏi sàn</small></span></label>
   </fieldset>
-  <fieldset id="roster"><legend class="hidden">Chọn nhân vật</legend></fieldset>
+  <fieldset id="roster"><legend>Nhân vật của P1</legend></fieldset>
+  <fieldset id="roster2"><legend>Nhân vật của P2</legend></fieldset>
   <div class="row">
     <button id="play" class="btn primary" type="button">Vào trận</button>
     <button id="open-how" class="btn" type="button">Cách chơi</button>
@@ -44,37 +46,32 @@
     <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
     <button id="zoom-out" class="round" type="button" aria-label="Nhìn xa hơn"></button>
   </div>
-  <div id="skills"></div>
-  <p id="hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> di chuyển <kbd>J</kbd> đánh thường <kbd>Cách</kbd> nhún</p>
+  <div id="stick" aria-hidden="true"><i></i><b>Kéo để di chuyển</b></div>
+  <div id="skills-left" class="skills"></div>
+  <div id="skills" class="skills"></div>
+  <div id="hint"></div>
 </section>
 
 <dialog id="settings" aria-labelledby="settings-title">
   <h2 id="settings-title">Cài đặt</h2>
   <div class="cards">
     <div class="card">
-      <label class="setting"><span><b>Mức nhìn</b><small>Trong trận, cuộn chuột cũng được.</small></span>
+      <label class="setting"><span><b>Mức nhìn</b><small>Kéo để nhìn gần hoặc xa.</small></span>
         <span class="slider"><input id="set-zoom" type="range" min="0.4" max="2.5" step="0.05"><span><small>Rất xa</small><small>Gần</small></span></span></label>
       <label class="setting"><span><b>Focus khi sắp bị knock out</b><small>Góc nhìn lia tới người sắp văng khỏi sàn.</small></span>
         <input id="set-focus" type="checkbox" role="switch"></label>
       <label class="setting"><span><b>Sàn biến động</b><small>Mặt sàn và biến cố ngẫu nhiên, tính từ ván sau.</small></span>
         <input id="set-events" type="checkbox" role="switch"></label>
+      <label class="setting"><span><b>Đồ họa nhẹ</b><small>Bớt nét và bụi cho mượt. Tự bật khi máy chạy chậm.</small></span>
+        <input id="set-light" type="checkbox" role="switch"></label>
       <label class="setting"><span><b>Giảm chuyển động</b><small>Bớt bụi, bỏ rung màn hình và tắt focus.</small></span>
         <input id="set-reduced" type="checkbox" role="switch"></label>
       <label class="setting"><span><b>Âm lượng</b><small>Tiếng nảy, tiếng trúng đòn.</small></span>
         <span class="slider"><input id="set-volume" type="range" min="0" max="1" step="0.05"><span><small>Tắt</small><small>To</small></span></span></label>
     </div>
-    <div class="card">
+    <div class="card keyboard">
       <h3>Phím bấm</h3>
-      <dl class="keys">
-        <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Bay theo hướng</dd></div>
-        <div><dt><kbd>Cách</kbd></dt><dd>Nhún lúc vòng chân sáng vàng</dd></div>
-        <div><dt><kbd>J</kbd></dt><dd>Đánh thường</dd></div>
-        <div><dt><kbd>K</kbd></dt><dd>Kỹ năng cơ bản 1</dd></div>
-        <div><dt><kbd>L</kbd></dt><dd>Kỹ năng cơ bản 2</dd></div>
-        <div><dt><kbd>I</kbd></dt><dd>Ult. Bông và Tạ phải giữ phím, thả ra mới tung chiêu</dd></div>
-        <div><dt><kbd>Cuộn chuột</kbd></dt><dd>Nhìn gần hoặc xa</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>Tạm dừng</dd></div>
-      </dl>
+      <dl id="keys"></dl>
     </div>
   </div>
   <div class="row">
@@ -89,11 +86,13 @@
     <div class="card">
       <ul>
         <li>Nhân vật tự nảy. Bạn chỉ lái hướng bay, ô vàng là chỗ sắp đáp.</li>
-        <li>Bấm phím cách đúng lúc chạm sàn để nảy cao, bay nhanh, và chiêu tung ra trong cú nảy đó đẩy mạnh hơn. Mỗi cú nảy chỉ được bấm một lần.</li>
+        <li>Bấm Nhún (phím cách) đúng lúc chạm sàn để nảy cao, bay nhanh, và chiêu tung ra trong cú nảy đó đẩy mạnh hơn. Mỗi cú nảy chỉ được bấm một lần.</li>
+        <li>Chuỗi nhịp: nhún đúng liên tiếp thì chiêu càng mạnh (25%, 40%, 55%) và hai kỹ năng hồi sớm hơn. Số vòng vàng dưới chân là bậc chuỗi. Bỏ một nhịp thì tụt một bậc; bấm lệch hoặc trúng kỹ năng thì mất hết.</li>
         <li>Đáp ra ngoài sàn là thua. Trong Deathmatch thì hồi sinh sau 2 giây.</li>
-        <li>Mỗi lần gõ phím là một đòn. Nhân vật diễn xong mới ra đòn, lúc đó vẫn xoay hướng được.</li>
+        <li>Mỗi lần bấm là một đòn. Nhân vật diễn xong mới ra đòn, lúc đó vẫn xoay hướng được.</li>
         <li>Combo: đánh thường làm đối thủ đi chậm lại. Trúng thêm kỹ năng khi họ còn đang văng thì đẩy mạnh hơn.</li>
         <li>Trúng kỹ năng chỉ choáng chốc lát. Còn đang văng vẫn lái ngược lại, nhún hoặc lướt vào sàn để tự cứu.</li>
+        <li class="duo-only">Hai người một máy: P1 màu xanh dương, P2 màu tím. Phím của từng người có trong Cài đặt.</li>
         <li>Ô băng trơn nên văng xa hơn, ô cao su bám nên dừng sớm.</li>
         <li>Ult phải chờ 20 giây đầu trận, Deathmatch chờ 12 giây. Vùng đỏ trên sàn là chỗ máy sắp đánh, vùng xanh dương là của bạn.</li>
       </ul>
@@ -105,7 +104,7 @@
   <div class="row"><button id="close-how" class="btn primary" type="button">Đã hiểu</button></div>
 </dialog>
 
-<dialog id="result" aria-labelledby="result-title">
+<dialog id="result" tabindex="-1" aria-labelledby="result-title">
   <h2 id="result-title"></h2>
   <p id="result-text"></p>
   <div id="result-table"></div>

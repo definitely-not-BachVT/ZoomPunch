@@ -148,7 +148,8 @@ export class Floor {
   readonly group = new THREE.Group()
   private readonly geometry = new THREE.BufferGeometry()
   private readonly dents = new Map<number, Dent>()
-  private target = -1
+  /** Các ô đang tô vàng. */
+  private targets = new Set<number>()
 
   private readonly mode: Mode
   private tiles: readonly string[]
@@ -230,7 +231,7 @@ export class Floor {
   /** Trải mặt sàn của ván mới. */
   lay(tiles: readonly string[]): void {
     this.tiles = tiles
-    this.target = -1
+    this.targets.clear()
     this.odd.clear()
     for (const tile of this.alert.keys()) this.shape(tile, () => 0, 1)
     this.alert.clear()
@@ -244,14 +245,14 @@ export class Floor {
     uv.needsUpdate = true
   }
 
-  /** Tô vàng ô sắp đáp; null là không tô ô nào. */
-  setTarget(x: number | null, z = 0): void {
+  /** Tô vàng những ô sắp đáp; chỉ vẽ lại ô nào đổi. */
+  setTargets(spots: readonly { x: number; z: number }[]): void {
     const { cols, rows } = MODES[this.mode]
-    const tile = x === null || x < 0 || z < 0 || x >= cols || z >= rows ? -1 : Math.floor(z) * cols + Math.floor(x)
-    if (tile === this.target && (tile < 0 || this.kind(tile) < 3)) return
-    if (this.target >= 0) this.paint(this.target, this.kind(this.target))
-    this.target = tile >= 0 && this.kind(tile) < 3 ? tile : -1 // ô nứt, ô sắp rơi và hố thì phải thấy rõ, không tô đè
-    if (this.target >= 0) this.paint(this.target, 3)
+    const next = new Set(spots.filter(({ x, z }) => x >= 0 && z >= 0 && x < cols && z < rows).map(({ x, z }) => Math.floor(z) * cols + Math.floor(x))
+      .filter(tile => this.kind(tile) < 3)) // ô nứt, ô sắp rơi và hố thì phải thấy rõ, không tô đè
+    for (const tile of this.targets) if (!next.has(tile)) this.paint(tile, this.kind(tile))
+    for (const tile of next) if (!this.targets.has(tile)) this.paint(tile, 3)
+    this.targets = next
   }
 
   /** hold: thời gian lún, khớp với lúc nhân vật còn trên bạt. */

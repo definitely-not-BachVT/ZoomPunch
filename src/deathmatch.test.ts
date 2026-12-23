@@ -7,7 +7,7 @@ import { advance, createDeathmatch, POINTS, ranking, RULES, type Match } from '.
 import { cooldownOf, createMatch, createState, DT, IDLE, step, type SimEvent, type State } from './sim.ts'
 
 const FOUR: CharId[] = ['bong', 'loxo', 'ta', 'bong']
-const hit = (who: number, by: number): SimEvent => ({ type: 'hit', who, by, slot: 1, speed: 3, timed: false, combo: 1 })
+const hit = (who: number, by: number): SimEvent => ({ type: 'hit', who, by, slot: 1, speed: 3, timed: 0, combo: 1 })
 const fall = (who: number): SimEvent => ({ type: 'fall', who })
 
 /** Trận chỉ có sự kiện dựng sẵn, để thử riêng phần tính điểm. */

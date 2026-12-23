@@ -130,8 +130,10 @@ export const DRIFT = 0.5
 export const COMBO = { step: 0.2, max: 2 }
 /** Trúng đánh thường thì đi chậm lại một lúc. */
 export const SLOW = { time: 0.5, speed: 0.7 }
-/** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần, chiêu bấm trong lúc đó mạnh hơn power lần. */
-export const TIMED = { window: 0.1, h: 1.3, speed: 1.2, power: 1.25 }
+/** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần, chiêu bấm trong lúc đó mạnh hơn.
+ * power và refund tính theo bậc chuỗi nhịp 0–3: chiêu mạnh hơn mấy lần, và mỗi lần nhún đúng thì hai kỹ năng K, L hồi sớm mấy giây. */
+export const TIMED = { window: 0.1, h: 1.3, speed: 1.2, power: [1, 1.25, 1.4, 1.55], refund: [0, 0.25, 0.25, 0.5] } as const
+export const MAX_STREAK = 3
 
 // . ô thường, i ô băng, r ô cao su, n ô nứt
 export const ARENA = [

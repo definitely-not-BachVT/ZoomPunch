@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocked, cloudOf, createArena, hidden, isSafe, isTrap, rng, tileAt, wallsOf, windOf } from './arena.ts'
+import { blocked, cloudOf, createArena, hidden, isSafe, isTrap, rng, runArena, tileAt, wallsOf, windOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { CHARACTERS, CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type Mode } from './data.ts'
 import { createMatch, DT, IDLE, step, type Input, type State } from './sim.ts'
@@ -227,4 +227,25 @@ test('báo nguy khi sắp đáp vào hố, ô sắp rơi và ô nứt sẽ vỡ;
   assert.ok(isTrap(a, 3.5, 2.5, 'bong')); assert.ok(isTrap(a, 4.5, 4.5, 'bong'))
   assert.ok(isTrap(a, 1.5, 1.5, 'ta')); assert.ok(!isTrap(a, 1.5, 1.5, 'bong'))
   assert.ok(!isTrap(a, 5.5, 5.5, 'ta')); assert.ok(!isTrap(a, -1, 3, 'ta')); assert.ok(!isTrap(a, 8.5, 4.5, 'ta'))
+})
+
+test('gió: cơn sau lệch cơn trước ít nhất một góc vuông, và đủ tám hướng', () => {
+  const seen = new Set<number>()
+  let pairs = 0
+  for (let seed = 1; seed <= 60; seed++) {
+    const a = createArena('deathmatch', seed)
+    let last: readonly [number, number] | null = null
+    let was: unknown = null
+    for (let t = 0; t < 180; t += 0.1) {
+      runArena(a, 'deathmatch', t, 0.1)
+      const h = a.on.find(o => o.kind === 'wind')
+      if (!h || h === was) continue
+      if (last) { pairs++; assert.ok(h.dx * last[0] + h.dz * last[1] < 1e-6, `seed ${seed}`) }
+      was = h
+      last = [h.dx, h.dz]
+      seen.add(Math.round(Math.atan2(h.dz, h.dx) / (Math.PI / 4)) & 7)
+    }
+  }
+  assert.ok(pairs > 100)
+  assert.equal(seen.size, 8)
 })

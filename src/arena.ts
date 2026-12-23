@@ -3,8 +3,8 @@ import { CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type EventKind
 
 /** Biến cố đang báo trước (warn > 0) hoặc đang diễn ra; left: còn bao lâu nữa thì hết. dx, dz: hướng gió. Mây bão: dx là chiều trôi, dz là lệch lên hay xuống. tiles: các ô sẽ rơi khi động đất, hoặc các ô có tường. */
 export type Happening = { kind: EventKind; warn: number; left: number; dx: number; dz: number; tiles: number[] }
-/** seed: null là sàn cố định, không có biến cố. next: còn bao lâu nữa tới lúc báo trước biến cố kế tiếp. holes: ô đang mất (số thứ tự ô), còn bao lâu thì mọc lại. wear: ô nứt đã chịu bao nhiêu phần. */
-export type Arena = { cols: number; rows: number; tiles: string[]; seed: number | null; next: number; on: Happening[]; last: EventKind | null; holes: { tile: number; left: number }[]; wear: Record<number, number> }
+/** seed: null là sàn cố định, không có biến cố. next: còn bao lâu nữa tới lúc báo trước biến cố kế tiếp. holes: ô đang mất (số thứ tự ô), còn bao lâu thì mọc lại. blew: hướng cơn gió trước, tính theo phần tám vòng. wear: ô nứt đã chịu bao nhiêu phần. */
+export type Arena = { cols: number; rows: number; tiles: string[]; seed: number | null; next: number; on: Happening[]; last: EventKind | null; blew: number | null; holes: { tile: number; left: number }[]; wear: Record<number, number> }
 
 /** Bộ sinh số ngẫu nhiên có hạt giống (mulberry32), để trận nào cũng chạy lại được. */
 export function rng(seed: number): () => number {
@@ -18,7 +18,7 @@ export function rng(seed: number): () => number {
 
 export function createArena(mode: Mode, seed?: number): Arena {
   const { tiles, cols, rows, ring, events } = MODES[mode]
-  const calm = { on: [], last: null, holes: [], wear: {} }
+  const calm = { on: [], last: null, blew: null, holes: [], wear: {} }
   if (seed === undefined) return { cols, rows, tiles: [...tiles], seed: null, next: Infinity, ...calm }
   const random = rng(seed)
   // Lấy ô ở nửa đầu rồi đặt thêm ô đối xứng qua tâm sàn; chừa hàng ngoài cùng
@@ -205,7 +205,10 @@ export function runArena(a: Arena, mode: Mode, now: number, dt: number): void {
     k !== a.last && !a.on.some(h => h.kind === k) // không lặp lại biến cố vừa rồi hay đang có
     && !(k === 'storm' && (a.holes.length || a.on.some(h => h.kind === 'quake'))) && !(k === 'quake' && a.on.some(h => h.kind === 'storm'))) // mây không che hố
   const kind = kinds[Math.floor(random() * kinds.length)]!
-  const angle = (Math.floor(random() * 8) * Math.PI) / 4
+  // Cơn gió sau lệch cơn trước ít nhất một góc vuông
+  const eighth = kind === 'wind' && a.blew !== null ? (a.blew + 2 + Math.floor(random() * 5)) % 8 : Math.floor(random() * 8)
+  if (kind === 'wind') a.blew = eighth
+  const angle = (eighth * Math.PI) / 4
   const clean = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v)
   a.on.push({ kind, warn: WARN, left: EVENTS[kind].time, dx: clean(Math.cos(angle)), dz: clean(Math.sin(angle)), tiles: kind === 'quake' ? pickHoles(a, mode, random) : kind === 'wall' ? pickWalls(a, random) : [] })
   a.last = kind
