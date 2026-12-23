@@ -1,4 +1,5 @@
 // Luật Deathmatch: hồi sinh, tính điểm, hết giờ. Chạy sau mỗi bước của sim.ts, không biết gì về hình ảnh.
+import { isSafe } from './arena.ts'
 import { CHARACTERS, MODES } from './data.ts'
 import { createFighter, DT, snap8, type State } from './sim.ts'
 
@@ -136,6 +137,7 @@ function respawn(s: State, i: number): void {
   const others = s.f.filter((f, n) => n !== i && !f.falling)
   let best = { x: cols / 2, z: rows / 2, d: -1 }
   for (let x = 3.5; x < cols - 3; x++) for (let z = 3.5; z < rows - 3; z++) {
+    if (!isSafe(s.arena, x, z)) continue
     const d = Math.min(99, ...others.map(o => Math.hypot(o.x - x, o.z - z)))
     if (d > best.d) best = { x, z, d }
   }

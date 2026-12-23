@@ -22,7 +22,7 @@ export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
 type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
-type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number] }
+type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number]; /** Rơi qua hố trong sàn: giữa hố đó. null: rơi ngoài mép. */ pit: [number, number] | null }
 
 const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
 /**
@@ -265,7 +265,7 @@ export class View {
     const arm = sprite(this.armPlane)
     const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
     this.scene.add(mesh, arm, shadow)
-    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0] }
+    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0], pit: null }
   }
 
   /** Bắt đầu trận mới. */
@@ -291,6 +291,7 @@ export class View {
     const a = this.actors[i]!
     a.poseLeft = 0
     a.since = 9
+    a.pit = null
   }
 
   resize(width: number, height: number): void {
@@ -306,9 +307,14 @@ export class View {
   get focusing(): boolean { return this.focus !== null }
 
   handle(e: SimEvent, s: State): void {
-    if (e.type === 'fall') { if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2); return }
     const f = s.f[e.who]!
     const a = this.actors[e.who]!
+    if (e.type === 'fall') {
+      if (this.focus) this.focus.left = Math.max(this.focus.left, 1.2)
+      const inside = f.x >= 0 && f.z >= 0 && f.x < s.arena.cols && f.z < s.arena.rows
+      a.pit = inside ? [Math.floor(f.x) + 0.5, Math.floor(f.z) + 0.5] : null
+      return
+    }
     const c = CHARACTERS[f.char]
     if (e.type === 'land') {
       a.since = 0
@@ -387,6 +393,8 @@ export class View {
       else this.floor.setTarget(me.x + drift('x'), me.z + drift('z'))
     } else this.floor.setTarget(null)
 
+    for (const tile of this.floor.sync(s.arena)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
+    if (dt && s.arena.on.some(h => h.kind === 'quake' && h.warn <= 0)) this.shake = Math.max(this.shake, 0.6 + Math.random() * 0.7)
     this.floor.update(dt)
     for (let n = this.fx.length - 1; n >= 0; n--) {
       const f = this.fx[n]!
@@ -457,6 +465,14 @@ export class View {
     // Rơi phía sau hoặc hai bên thì bị sàn che
     a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1 + (a.tossLeft ? 3 : 0)
     a.mesh.visible = p.y > -14
+    if (a.pit) { // rơi qua hố: nhỏ dần giữa hố, không đè lên các ô phía trước
+      const sunk = Math.min(1, Math.max(0, -p.y / 5))
+      const pull = Math.min(1, sunk * 4)
+      a.mesh.position.set(p.x + (a.pit[0] - p.x) * pull, p.y * (1 - pull), p.z + (a.pit[1] - p.z) * pull)
+      a.mesh.scale.multiplyScalar(1 - sunk)
+      a.mesh.renderOrder = 18.9
+      a.mesh.visible = sunk < 1
+    }
     a.arm.visible = arm !== null && a.mesh.visible
     if (arm) {
       a.arm.material.map = this.textures.get(`arm-${arm}`)!
@@ -488,7 +504,7 @@ export class View {
 
     if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
     if (f.shield > 0 && !f.falling) this.bubble(p, a.mesh.renderOrder, f.shield > RULES.shield)
-    if (f.launched) {
+    if (f.launched && !a.pit) {
       a.trail -= dt
       if (a.trail <= 0) {
         a.trail = 0.025
@@ -634,6 +650,19 @@ export class View {
       const fall = Math.max(0, (k - FALL) / (1 - FALL))
       this.live.add(this.giant(w, fall * fall, grow * (1 + 0.25 * Math.sin(Math.PI * grow)))) // to quá một chút rồi về đúng cỡ
     }
+  }
+
+  /** Một ô vừa rơi: tấm bạt nhỏ dần xuống hố, bụi bung lên. */
+  private crumble(x: number, z: number): void {
+    for (const [size, tint, order] of [[0.96, '#2b2a33', 4.5], [0.86, '#fff8ea', 4.6]] as const) {
+      const m = this.flat(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), tint, order, 1)
+      this.add(m, 0.45, (k, part) => {
+        part.position.set(x, 0, z + 0.1 * k)
+        part.scale.setScalar(1 - k * k)
+        part.rotation.y = this.reduced ? 0 : k * 0.7
+      })
+    }
+    this.dust(x, z, 3, false)
   }
 
   /** Sắp có gió: mũi tên trắng trên khắp sàn. Đang thổi: các vệt gió bay ngang; giảm chuyển động thì giữ mũi tên. */

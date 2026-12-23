@@ -139,7 +139,10 @@ function onEvent(e: SimEvent): void {
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
   else if (e.type === 'forced' && audible && mine) pop(f.char === 'ta' ? 'Bổ sớm!' : 'Bung sớm!', f.x, 2.4, f.z)
-  else if (e.type === 'fall' && audible) sound.fall()
+  else if (e.type === 'break' && audible) {
+    sound.shatter()
+    if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)
+  } else if (e.type === 'fall' && audible) sound.fall()
 }
 
 function score(m: Match): void {
@@ -168,7 +171,7 @@ function tick(): void {
   for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
   for (const h of state.arena.on) {
     if (h.warn > WARN - 1.5 * DT) sound.alarm()
-    else if (h.warn <= 0 && Math.floor(h.left / 0.7) !== Math.floor((h.left - DT) / 0.7)) sound.wind()
+    else if (h.warn <= 0 && Math.floor(h.left / 0.7) !== Math.floor((h.left - DT) / 0.7)) (h.kind === 'wind' ? sound.wind : sound.quake)()
   }
   if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
@@ -287,7 +290,7 @@ function updateBanner(): void {
   const html = state.arena.on.map(h => {
     const { name, icon: image } = EVENTS[h.kind]
     const turn = (Math.atan2(h.dz, h.dx) * 180) / Math.PI
-    return `<div class="${h.warn > 0 ? 'soon' : ''}">${icon(image, 24)}<span>${name}${h.warn > 0 ? ` sắp tới <b>${Math.ceil(h.warn)}</b>` : ''}</span><i style="rotate: ${turn}deg">${icon('huong', 22)}</i></div>`
+    return `<div class="${h.warn > 0 ? 'soon' : ''}">${icon(image, 24)}<span>${name}${h.warn > 0 ? ` sắp tới <b>${Math.ceil(h.warn)}</b>` : ''}</span>${h.kind === 'wind' ? `<i style="rotate: ${turn}deg">${icon('huong', 22)}</i>` : ''}</div>`
   }).join('')
   if (html !== bannerShown) $('event').innerHTML = bannerShown = html
 }

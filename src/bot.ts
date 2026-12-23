@@ -1,6 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
-import { tileAt, windOf, type Arena } from './arena.ts'
-import { CHARACTERS, MODES, type Mode, type Slot } from './data.ts'
+import { isSafe, tileAt, windOf, type Arena } from './arena.ts'
+import { CHARACTERS, CHANNEL_SPEED, DRIFT, MODES, SLOW, TIMED, type Mode, type Slot } from './data.ts'
 import { escapes, falls, isChanneling, landIn, laneOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
@@ -11,8 +11,45 @@ type Lane = { x: number; z: number; dx: number; dz: number }
 type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null }
 
 const edge = (mode: Mode, x: number, z: number) => Math.min(x, MODES[mode].cols - x, z, MODES[mode].rows - z)
+/** Còn cách chỗ rơi gần nhất bao xa, tính cả các hố. */
+const brink = (mode: Mode, a: Arena, x: number, z: number) =>
+  Math.min(edge(mode, x, z), ...a.holes.map(h => Math.hypot(x - (h.tile % a.cols) - 0.5, z - Math.floor(h.tile / a.cols) - 0.5) - 0.5))
+
+/** Cú đáp tới rơi vào hố hoặc ô sắp vỡ thì lái sang chỗ an toàn gần hướng định đi nhất. */
+function dodge(s: State, f: Fighter, input: Input): Input {
+  const a = s.arena
+  if (f.stun || f.falling || (!a.holes.length && !a.on.length && !a.tiles.some(row => row.includes('n')))) return input
+  const air = landIn(f)
+  const t = f.rest + air
+  const [wx, wz] = windOf(a)
+  const v = CHARACTERS[f.char].speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)
+  const x = f.x + wx * t + f.kx * air
+  const z = f.z + wz * t + f.kz * air
+  const safe = (mx: number, mz: number) => isSafe(a, x + mx * v * t, z + mz * v * t, f.char)
+  if (safe(input.mx, input.mz)) return input
+  const want = Math.hypot(input.mx, input.mz) > 0.1 ? Math.atan2(input.mz, input.mx) : 0
+  for (const turn of [0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+    const mx = Math.cos(want + turn)
+    const mz = Math.sin(want + turn)
+    if (safe(mx, mz)) return { ...input, mx, mz }
+  }
+  if (safe(0, 0)) return { ...input, mx: 0, mz: 0 }
+  // Không kịp trong một nhịp: chạy về ô an toàn gần nhất
+  let best = { d: Infinity, x: a.cols / 2, z: a.rows / 2 }
+  for (let gx = 0.5; gx < a.cols; gx++) for (let gz = 0.5; gz < a.rows; gz++) {
+    const d = Math.hypot(gx - x, gz - z)
+    if (d < best.d && isSafe(a, gx, gz, f.char)) best = { d, x: gx, z: gz }
+  }
+  const d = Math.hypot(best.x - x, best.z - z) || 1
+  return { ...input, mx: (best.x - x) / d, mz: (best.z - z) / d }
+}
 
 export function createBot(me: number, random: () => number): (s: State) => Input {
+  const play = createPlayer(me, random)
+  return s => dodge(s, s.f[me]!, play(s))
+}
+
+function createPlayer(me: number, random: () => number): (s: State) => Input {
   const memory: Seen[][] = []
   let think = 0
   let mx = 0
@@ -40,7 +77,7 @@ export function createBot(me: number, random: () => number): (s: State) => Input
     }
     // Nhắm người gần, ưu tiên ai đang sát mép; bỏ qua người đã rơi hoặc vừa hồi sinh
     const cost = (foe: Seen, n: number) => (foe.falling ? 1e6 : 0)
-      + (seen.length > 1 ? (taste[n] ?? 0) + (foe.shield ? 8 : 0) - (edge(s.mode, foe.x, foe.z) < 2.5 ? 2 : 0) : 0) + Math.hypot(foe.x - f.x, foe.z - f.z)
+      + (seen.length > 1 ? (taste[n] ?? 0) + (foe.shield ? 8 : 0) - (brink(s.mode, s.arena, foe.x, foe.z) < 2.5 ? 2 : 0) : 0) + Math.hypot(foe.x - f.x, foe.z - f.z)
     const costs = seen.map(cost)
     const o = seen[costs.indexOf(Math.min(...costs))]!
     if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
@@ -146,7 +183,7 @@ function choose(mode: Mode, arena: Arena, f: Fighter, o: Seen, random: () => num
   // Chỉ có 8 hướng: đứng lệch quá thì phần lớn là chờ, đôi khi vẫn đánh liều
   const [ax, az] = snap8(dx, dz)
   const lined = (slot: Slot) => Math.abs(dx * az - dz * ax) <= (skillOf(f, slot).half ?? 1) || random() < 0.2
-  const outward = edge(mode, o.x + (dx / d) * 2, o.z + (dz / d) * 2) < edge(mode, o.x, o.z)
+  const outward = brink(mode, arena, o.x + (dx / d) * 2, o.z + (dz / d) * 2) < brink(mode, arena, o.x, o.z)
 
   const ult = skillOf(f, 3)
   if (ready(3) && random() < 0.35) {
@@ -157,7 +194,7 @@ function choose(mode: Mode, arena: Arena, f: Fighter, o: Seen, random: () => num
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)
     // Quăng thì ngược lại: chỉ đáng khi mép sàn ở sau lưng mình
-    const chance = k.kind !== 'throw' ? (outward ? 0.6 : 0.2) : edge(mode, f.x - (dx / d) * 2, f.z - (dz / d) * 2) < 1.5 ? 0.8 : 0.05
+    const chance = k.kind !== 'throw' ? (outward ? 0.6 : 0.2) : brink(mode, arena, f.x - (dx / d) * 2, f.z - (dz / d) * 2) < 1.5 ? 0.8 : 0.05
     if (!ready(slot) || !lined(slot) || random() > chance) continue
     if (k.kind === 'dash') {
       const end = k.range + 0.8

@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { createArena, runArena, tileAt, windOf, type Arena } from './arena.ts'
+import { createArena, hopOf, runArena, tileAt, tread, windOf, type Arena } from './arena.ts'
 import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
@@ -78,6 +78,8 @@ export type SimEvent =
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
   | { type: 'fall'; who: number }
+  /** Ô nứt vỡ dưới chân người này. */
+  | { type: 'break'; who: number; x: number; z: number }
 
 export type State = {
   mode: Mode
@@ -108,7 +110,7 @@ export const landIn = (f: Fighter): number => {
   const { g } = CHARACTERS[f.char]
   return (f.vy + Math.sqrt(f.vy * f.vy + 2 * g * Math.max(0, f.y))) / g
 }
-const bounceSpeed = (id: CharId) => Math.sqrt(2 * CHARACTERS[id].g * CHARACTERS[id].h)
+const bounceSpeed = (id: CharId, hop = 1) => Math.sqrt(2 * CHARACTERS[id].g * CHARACTERS[id].h * hop)
 /** Số thứ tự các đối thủ còn trên sàn. */
 const foesOf = (s: State, i: number): number[] => s.f.flatMap((o, n) => (n !== i && !o.falling ? [n] : []))
 /** Đối thủ gần nhất còn trên sàn. */
@@ -145,7 +147,7 @@ export function createMatch(mode: Mode, chars: readonly CharId[], seed?: number)
 export function step(s: State, inputs: readonly Input[]): void {
   s.events = []
   s.t += DT
-  runArena(s.arena, s.mode, DT)
+  runArena(s.arena, s.mode, s.t, DT)
   // Tính lực hút trước khi ai đó di chuyển, để kết quả không phụ thuộc thứ tự người chơi.
   const pulls = s.f.map((_, i) => pullOn(s, i))
   s.f.forEach((_, i) => control(s, i, inputs[i]!)) // tất cả cùng ngắm theo vị trí cũ
@@ -210,7 +212,7 @@ function boost(s: State, i: number): void {
   const f = s.f[i]!
   const c = CHARACTERS[f.char]
   f.boost = true
-  f.vy = Math.sqrt(2 * c.g * Math.max(0, c.h * TIMED.h - f.y)) // bấm trễ, đã rời sàn một chút: vẫn lên đúng độ cao mới
+  f.vy = Math.sqrt(2 * c.g * Math.max(0, c.h * TIMED.h * hopOf(s.arena) - f.y)) // bấm trễ, đã rời sàn một chút: vẫn lên đúng độ cao mới
   s.events.push({ type: 'timed', who: i, x: f.x, z: f.z })
 }
 
@@ -313,7 +315,11 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     left -= t
     if (t < tl) break
     f.y = 0
-    const tile = tileAt(s.arena, f.x, f.z)
+    let tile = tileAt(s.arena, f.x, f.z)
+    if (tile === 'n' && tread(s.arena, f.x, f.z, f.char)) {
+      s.events.push({ type: 'break', who: i, x: f.x, z: f.z })
+      tile = undefined
+    }
     if (tile === undefined) {
       f.falling = true
       f.launched = true
@@ -321,7 +327,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
       s.events.push({ type: 'fall', who: i })
       continue
     }
-    f.vy = bounceSpeed(f.char)
+    f.vy = bounceSpeed(f.char, hopOf(s.arena))
     f.rest = c.dwell
     const mu = Math.min(1, Math.max(0.05, c.mu * GRIP[tile]! * (f.heavy > 0 ? HEAVY.mu : 1)))
     vx -= f.kx * mu
@@ -387,7 +393,7 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
     case 'leap':
       if (done) {
         f.y = 0
-        f.vy = bounceSpeed(f.char)
+        f.vy = bounceSpeed(f.char) // giáng đúng vào hố thì vẫn bật lên được một lần
         f.rest = CHARACTERS[f.char].dwell
         f.since = 0
         f.tap = null
