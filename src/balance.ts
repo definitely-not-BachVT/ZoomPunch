@@ -1,4 +1,4 @@
-// Cho máy đấu máy để đo cân bằng: `npm run balance`, thêm `-- --fixed` để đo trên sàn cố định, không biến cố
+// Cho máy đấu máy để đo cân bằng: `npm run balance`, thêm `-- --fixed` để đo trên sàn cố định, không biến cố; `-- --rhythm=0.8,0.4` để đặt phần cú đáp canh trúng nhịp của bên trước và bên sau
 import { CHARACTERS, type CharId } from './data.ts'
 import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
@@ -6,6 +6,7 @@ import { createMatch, step } from './sim.ts'
 
 const GAMES = 300
 const LIMIT = 300 // giây
+const RHYTHM = (process.argv.find(a => a.startsWith('--rhythm='))?.slice(9) ?? '0.4,0.4').split(',').map(Number)
 const FIXED = process.argv.includes('--fixed')
 const IDS = Object.keys(CHARACTERS) as CharId[]
 
@@ -17,7 +18,7 @@ for (const a of IDS) for (const b of IDS.slice(IDS.indexOf(a))) {
     const flip = g % 2 === 1
     const random = rng(g + 1)
     const s = createMatch('duel', flip ? [b, a] : [a, b], FIXED ? undefined : g + 1)
-    const bots = [createBot(0, random), createBot(1, random)] as const
+    const bots = [createBot(0, random, RHYTHM[flip ? 1 : 0]), createBot(1, random, RHYTHM[flip ? 0 : 1])] as const
     let last = 0
     while (s.winner === null && s.t < LIMIT) {
       step(s, [bots[0](s), bots[1](s)])

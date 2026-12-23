@@ -45,12 +45,13 @@ function dodge(s: State, f: Fighter, input: Input): Input {
   return { ...input, mx: (best.x - x) / d, mz: (best.z - z) / d }
 }
 
-export function createBot(me: number, random: () => number): (s: State) => Input {
-  const play = createPlayer(me, random)
+/** rhythm: phần cú đáp máy canh trúng nhịp. */
+export function createBot(me: number, random: () => number, rhythm = 0.4): (s: State) => Input {
+  const play = createPlayer(me, random, rhythm)
   return s => dodge(s, s.f[me]!, play(s))
 }
 
-function createPlayer(me: number, random: () => number): (s: State) => Input {
+function createPlayer(me: number, random: () => number, rhythm: number): (s: State) => Input {
   const memory: Seen[][] = []
   const spotted: Seen[] = [] // lần cuối nhìn thấy từng đối thủ
   let think = 0
@@ -86,7 +87,7 @@ function createPlayer(me: number, random: () => number): (s: State) => Input {
       + (seen.length > 1 ? (taste[n] ?? 0) + (foe.shield ? 8 : 0) - (brink(s.mode, s.arena, foe.x, foe.z) < 2.5 ? 2 : 0) : 0) + Math.hypot(foe.x - f.x, foe.z - f.z)
     const costs = seen.map(cost)
     const o = seen[costs.indexOf(Math.min(...costs))]!
-    if (f.since <= 1 / 60) jump = random() < 0.4 // khoảng 4 trong 10 lần canh trúng nhịp
+    if (f.since <= 1 / 60) jump = random() < rhythm
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
     const spinning = isSpinning(f)
     if ((f.act?.phase === 'windup' || spinning) && !saving) { // đang diễn thì vẫn ngắm theo đối thủ

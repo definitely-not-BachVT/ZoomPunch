@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cloudOf, hidden, isTrap, sight, tileAt, wallsOf, type Arena } from './arena.ts'
-import { CHARACTERS, EVENTS, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
+import { CHARACTERS, EVENTS, MAX_STREAK, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
 import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
@@ -29,7 +29,7 @@ export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
 type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
 /** Những dấu dưới chân của một người chơi. beat: màu vòng chân, cross: dấu ✕ ở đúng điểm sắp đáp. */
-type Feet = { ring: THREE.Mesh; beat: THREE.MeshBasicMaterial; cross: THREE.Group; ink: THREE.MeshBasicMaterial }
+type Feet = { ring: THREE.Mesh; /** Mỗi bậc chuỗi nhịp thêm một vòng vàng. */ beats: THREE.Mesh[]; beat: THREE.MeshBasicMaterial; cross: THREE.Group; ink: THREE.MeshBasicMaterial }
 type Actor = { mesh: Sprite; arm: Sprite; /** Viền sáng quanh thân và vũ khí, chỉ hai người đầu có. */ halo: THREE.Mesh[]; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number]; /** Rơi qua hố trong sàn: giữa hố đó. null: rơi ngoài mép. */ pit: [number, number] | null }
 
 /** Hình bóng một màu của tấm hình, chép lệch ra 12 phía thành viền dày. */
@@ -245,9 +245,18 @@ export class View {
     this.feet = OWN.map(() => {
       const beat = new THREE.MeshBasicMaterial({ ...overlay })
       const ink = new THREE.MeshBasicMaterial({ ...overlay })
-      return { beat, ink, ring: this.footRing(beat, 1.35), cross: this.landingCross(ink) }
+      return { beat, ink, ring: this.footRing(beat, 1.35), beats: this.beatRings(), cross: this.landingCross(ink) }
     })
     this.buildCloud()
+  }
+
+  private beatRings(): THREE.Mesh[] {
+    return [0.82, 0.97, 1.12].map(r => {
+      const m = this.flat(new THREE.RingGeometry(r, r + 0.13, 48).rotateX(-Math.PI / 2), '#2b2a33', 6.1, 1)
+      m.add(this.flat(new THREE.RingGeometry(r + 0.025, r + 0.105, 48).rotateX(-Math.PI / 2), '#f5b82e', 6.2, 1))
+      this.scene.add(m)
+      return m
+    })
   }
 
   private landingCross(ink: THREE.MeshBasicMaterial): THREE.Group {
@@ -439,7 +448,7 @@ export class View {
       if (e.length) this.crash(e, e.length, s.arena)
       if (skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
-      this.burst(f, e.timed)
+      this.burst(f, e.timed > 0)
       if (skillOf(s.f[e.by]!, e.slot).kind === 'throw') {
         a.toss = a.tossLeft = landIn(f)
         a.from = [a.mesh.position.x - f.x, a.mesh.position.z - f.z]
@@ -492,10 +501,11 @@ export class View {
     this.drawCloud(s, players)
 
     const spots: { x: number; z: number }[] = []
-    this.feet.forEach(({ ring, beat, cross, ink }, i) => {
+    this.feet.forEach(({ ring, beats, beat, cross, ink }, i) => {
       const me = s.f[i]!
       ring.visible = i < players && !me.falling
       this.danger[i] = cross.visible = false
+      beats.forEach((m, n) => { m.visible = ring.visible && n < me.streak; m.position.set(at[i]!.x, 0, at[i]!.z) })
       if (!ring.visible) return
       ring.position.set(at[i]!.x, 0, at[i]!.z)
       const air = landIn(me)
@@ -631,11 +641,12 @@ export class View {
 
     if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
     if (f.shield > 0 && !f.falling) this.bubble(p, a.mesh.renderOrder, f.shield > RULES.shield)
-    if (f.launched && !a.pit) {
+    const hot = f.streak === MAX_STREAK && !f.falling && !this.reduced // đang ở bậc nhịp cao nhất: để lại vệt vàng
+    if ((f.launched || hot) && !a.pit) {
       a.trail -= dt
       if (a.trail <= 0) {
-        a.trail = this.lite ? 0.06 : 0.025
-        const dot = this.flat(new THREE.CircleGeometry(0.11, 14), a.trailColor, 15, 1)
+        a.trail = this.lite || !f.launched ? 0.06 : 0.025
+        const dot = this.flat(new THREE.CircleGeometry(f.launched ? 0.11 : 0.16, 14), f.launched ? a.trailColor : '#f5b82e', 15, 1)
         dot.position.set(p.x, p.y + 0.5, p.z)
         this.add(dot, 0.45, (k, m) => { m.quaternion.copy(this.camera.quaternion); m.scale.setScalar(1 - k) })
       }

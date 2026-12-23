@@ -1,6 +1,6 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
 import { blocked, createArena, hopOf, runArena, smash, tileAt, tread, wallsOf, windOf, type Arena } from './arena.ts'
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HEAVY, LEAP_REACH, MAX_STREAK, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -22,7 +22,8 @@ export type Act = {
   /** Những người đã trúng chiêu này, mỗi người chỉ trúng một lần. */
   hits: number[]
   /** Bấm trong cú nảy đúng nhịp: đẩy mạnh hơn. */
-  timed: boolean
+  /** Bậc chuỗi nhịp lúc bấm chiêu; 0: không trong cú nảy đúng nhịp. */
+  timed: number
 }
 
 export type Fighter = {
@@ -39,6 +40,8 @@ export type Fighter = {
   tap: number | null
   /** Đang trong cú nảy đúng nhịp. */
   boost: boolean
+  /** Chuỗi nhịp, 0–3: nhún đúng thì lên một bậc, bỏ qua một cú đáp thì tụt một bậc, bấm lệch hoặc trúng kỹ năng thì mất hết. */
+  streak: number
   /** Vận tốc ngang do bị đẩy. Độ bám chỉ hãm phần này, không hãm phần tự đi. */
   kx: number
   kz: number
@@ -67,14 +70,16 @@ export type Fighter = {
 }
 
 /** Búa khổng lồ đang đổ xuống: dải bắt đầu ở x, z, dài length; left: còn bao lâu nữa chạm sàn. */
-export type Slam = { owner: number; x: number; z: number; dx: number; dz: number; length: number; scale: number; left: number; timed: boolean }
+export type Slam = { owner: number; x: number; z: number; dx: number; dz: number; length: number; scale: number; left: number; timed: number }
 
 export type SimEvent =
   | { type: 'land'; who: number; x: number; z: number }
-  | { type: 'timed'; who: number; x: number; z: number }
+  | { type: 'timed'; who: number; x: number; z: number; streak: number }
+  /** Bấm nhún lệch nhịp. */
+  | { type: 'offbeat'; who: number }
   | { type: 'cast'; who: number; slot: Slot }
   | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number; /** Riêng búa của Tạ: dải dài chừng nào. */ length?: number }
-  | { type: 'hit'; who: number; by: number; slot: Slot; speed: number; timed: boolean; combo: number }
+  | { type: 'hit'; who: number; by: number; slot: Slot; speed: number; timed: number; combo: number }
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
   | { type: 'fall'; who: number }
@@ -97,7 +102,7 @@ export type State = {
   winner: number | 'draw' | null
 }
 
-type Hit = { by: number; to: number; slot: Slot; skill: Skill; dx: number; dz: number; scale: number; timed: boolean }
+type Hit = { by: number; to: number; slot: Slot; skill: Skill; dx: number; dz: number; scale: number; timed: number }
 
 export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].skills[slot]
 /** Thời gian hồi của chiêu trong chế độ này. */
@@ -126,7 +131,7 @@ export function nearestFoe(s: State, i: number): Fighter | undefined {
 
 export function createFighter(char: CharId, x: number, z: number, fx: number): Fighter {
   return {
-    char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, kx: 0, kz: 0, fx, fz: 0, turn: 0,
+    char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, streak: 0, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, stun: 0, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
     act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
@@ -189,7 +194,7 @@ function control(s: State, i: number, input: Input): void {
   f.cds[slot] = cooldownOf(s, f, slot)
   f.shield = 0
   const o = nearestFoe(s, i) ?? f
-  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost }
+  f.act = { slot, phase: 'windup', t: 0, dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost ? f.streak : 0 }
   if (skill.self === 'heavy') f.heavy = skill.windup + DT
   s.events.push({ type: 'cast', who: i, slot })
 }
@@ -207,7 +212,13 @@ function timing(s: State, i: number, input: Input): void {
   const was = f.since
   f.since += DT
   if (f.tap !== null) f.tap += DT
-  if (was <= TIMED.window && f.since > TIMED.window + 1e-9) f.tap = null // hết khoảng của cú đáp trước, bắt đầu lượt mới
+  if (was <= TIMED.window && f.since > TIMED.window + 1e-9) { // hết khoảng của cú đáp trước, bắt đầu lượt mới
+    if (!f.boost) {
+      if (f.tap !== null) s.events.push({ type: 'offbeat', who: i })
+      f.streak = f.tap === null ? Math.max(0, f.streak - 1) : 0
+    }
+    f.tap = null
+  }
   if (!input.jump || f.tap !== null) return
   f.tap = 0
   if (f.since <= TIMED.window + 1e-9 && !f.stun) boost(s, i)
@@ -217,8 +228,10 @@ function boost(s: State, i: number): void {
   const f = s.f[i]!
   const c = CHARACTERS[f.char]
   f.boost = true
+  f.streak = Math.min(MAX_STREAK, f.streak + 1)
+  for (const slot of [1, 2] as const) f.cds[slot] = Math.max(0, f.cds[slot] - TIMED.refund[f.streak]!)
   f.vy = Math.sqrt(2 * c.g * Math.max(0, c.h * TIMED.h * hopOf(s.arena) - f.y)) // bấm trễ, đã rời sàn một chút: vẫn lên đúng độ cao mới
-  s.events.push({ type: 'timed', who: i, x: f.x, z: f.z })
+  s.events.push({ type: 'timed', who: i, x: f.x, z: f.z, streak: f.streak })
 }
 
 function face(f: Fighter, input: Input): void {
@@ -483,7 +496,7 @@ function sweep(s: State, i: number, hits: Hit[]): void {
     if (d > range || act.hits.includes(to)) continue
     act.hits.push(to)
     const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
-    hits.push({ by: i, to, slot: 0, skill: { ...skill, interrupt: 'none', power, angle: 0 }, dx, dz, scale: 1, timed: false })
+    hits.push({ by: i, to, slot: 0, skill: { ...skill, interrupt: 'none', power, angle: 0 }, dx, dz, scale: 1, timed: 0 })
   }
 }
 
@@ -550,7 +563,7 @@ function resolve(s: State, hits: Hit[]): void {
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
     if (!basic) f.combo = f.launched ? f.combo + 1 : 1
     const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
-    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * (h.timed ? TIMED.power : 1)) / massOf(f)
+    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * TIMED.power[h.timed]!) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     f.kx += h.dx * v * Math.cos(a)
     f.kz += h.dz * v * Math.cos(a)
@@ -562,6 +575,7 @@ function resolve(s: State, hits: Hit[]): void {
     else {
       f.rest = 0 // trúng kỹ năng thì bật khỏi bạt ngay
       f.boost = false
+      f.streak = 0
       f.vy += v * Math.sin(a)
       f.launched = true
       f.stun = h.slot === 3 ? STUN.ult : STUN.skill

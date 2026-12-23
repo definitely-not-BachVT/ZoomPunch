@@ -76,22 +76,23 @@ test('nhún đúng nhịp: sớm hay trễ dưới 0,1 giây thì nảy cao hơn
   }
 })
 
-test('chiêu bấm trong cú nảy đúng nhịp đẩy mạnh hơn 25%, kể cả khi trúng sau cú nảy đó', () => {
-  const speed = (a: CharId, slot: Slot, boost: boolean) => {
+test('chiêu bấm trong cú nảy đúng nhịp đẩy mạnh hơn theo bậc chuỗi nhịp, kể cả khi trúng sau cú nảy đó', () => {
+  const speed = (a: CharId, slot: Slot, streak: number) => {
     const s = duel(a, 'loxo')
-    s.f[0].boost = boost
+    s.f[0].boost = streak > 0
+    s.f[0].streak = streak
     s.f[1].fx = -1
     step(s, [press(slot), IDLE])
     s.f[0].boost = false
     for (let n = 0; n < 400; n++) {
       const e = s.events.find(e => e.type === 'hit')
-      if (e?.type === 'hit') { assert.equal(e.timed, boost); return e.speed }
+      if (e?.type === 'hit') { assert.equal(e.timed, streak); return e.speed }
       s.f[1].x = s.f[0].x + 0.7; s.f[1].z = s.f[0].z; s.f[1].y = s.f[0].y // giữ đối thủ sát bên
       step(s, [IDLE, IDLE])
     }
     throw Error(`${a} ${slot} không trúng`)
   }
-  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) near(speed(id, slot, true) / speed(id, slot, false), 1.25, 1e-6, `${id} ${slot}`)
+  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) for (const [streak, power] of [[1, 1.25], [2, 1.4], [3, 1.55]] as const) near(speed(id, slot, streak) / speed(id, slot, 0), power, 1e-6, `${id} ${slot} ${streak}`)
 })
 
 test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không được; gõ liên tục cũng vậy', () => {
@@ -521,4 +522,25 @@ test('nhiều người: bốn máy đấu với nhau tới khi còn một, chạ
     return `${s.winner} ${s.t.toFixed(3)}`
   }
   for (const seed of [1, 2, 3]) { assert.equal(play(seed), play(seed)); assert.ok(!play(seed).startsWith('null')) }
+})
+
+test('chuỗi nhịp: đúng thì lên bậc tới 3 và hồi K, L; bỏ một nhịp tụt một bậc; bấm lệch thì mất hết', () => {
+  for (const id of IDS) {
+    const s = createState(id, id)
+    s.f[0].cds[1] = s.f[0].cds[2] = 99
+    const ult = s.f[0].cds[3]
+    let back = 0
+    for (const [streak, refund] of [[1, 0.25], [2, 0.25], [3, 0.5], [3, 0.5]] as const) {
+      toLanding(s, 0.04); step(s, [JUMP, IDLE]); run(s, 0.15)
+      back += refund
+      assert.equal(s.f[0].streak, streak, id)
+      near(s.f[0].cds[1], 99 - s.t - back, 0.03, id)
+      near(s.f[0].cds[3], Math.max(0, ult - s.t), 0.03, 'Ult không hồi sớm')
+    }
+    toLanding(s, 0.04); run(s, 0.3); assert.equal(s.f[0].streak, 2, id)
+    while (s.f[0].since < 0.15 || s.f[0].vy > 0 || landIn(s.f[0]) > 0.2 || landIn(s.f[0]) < 0.12) step(s, [IDLE, IDLE])
+    step(s, [JUMP, IDLE])
+    assert.ok(run(s, 0.4).some(e => e.type === 'offbeat'), id)
+    assert.equal(s.f[0].streak, 0, id)
+  }
 })

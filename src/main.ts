@@ -96,6 +96,7 @@ function start(next: 'menu' | 'play'): void {
   clock = 0
   overFor = 0
   warned = -9
+  lastStreak.fill(0)
   flightStart = state.f.map(() => null)
   letGo()
   for (const h of hands) { h.queued = null; h.jump = false }
@@ -143,7 +144,12 @@ function onEvent(e: SimEvent): void {
       if (d >= 2 && audible && mine) pop(`Văng ${d} ô!`, f.x, 2, f.z)
     }
   } else if (e.type === 'timed') {
-    if (audible && e.who < humans) sound.timed()
+    if (e.who >= humans) return
+    sound.timed(e.streak)
+    if (e.streak > 1 && e.streak !== lastStreak[e.who]) pop(`Nhịp x${e.streak}!`, f.x, 0, f.z + 1.9)
+    lastStreak[e.who] = e.streak
+  } else if (e.type === 'offbeat') {
+    if (e.who < humans) sound.offbeat()
   } else if (e.type === 'cast' && e.slot === 3 && audible) {
     sound.charge()
     if (mine) pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
@@ -267,6 +273,8 @@ function pop(text: string, x: number, y: number, z: number): void {
 }
 
 let tags: HTMLElement[] | null = null
+/** Bậc chuỗi nhịp vừa báo của từng người chơi, để ở bậc cao nhất không nhắc mãi. */
+const lastStreak = [0, 0]
 let warned = -9 // lúc kêu bíp gần nhất
 const OVERLAP = { x: 60, y: 30, push: 30 }
 const OVERLAP_DUO = { x: 84, y: 48, push: 42 } // nhãn của người chơi to hơn nhãn máy
