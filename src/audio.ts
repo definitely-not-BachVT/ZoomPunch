@@ -62,6 +62,11 @@ export const sound = {
   dash: () => { noise(0.3, 0.35, 2600); tone(300, 760, 0.22, 0.1) },
   /** Một nhịp hút gió; full 0–1 là đã vận bao nhiêu. */
   suck: (full: number) => { noise(0.3, 0.12 + 0.25 * full, 500 + 1800 * full); tone(110 + 170 * full, 150 + 260 * full, 0.26, 0.06 + 0.1 * full) },
+  /** Búa vù qua một vòng; full 0–1 là đã xoay bao nhiêu, càng lâu càng cao và to. */
+  whoosh: (full: number) => { noise(0.2, 0.3 + 0.35 * full, 700 + 1500 * full); tone(150 + 130 * full, 75 + 70 * full, 0.18, 0.12 + 0.08 * full, 'triangle') },
+  /** Búa khổng lồ hiện ra, rồi chạm sàn. */
+  giant: () => { tone(330, 990, 0.22, 0.2, 'triangle'); tone(660, 1320, 0.2, 0.1, 'triangle', 0.08) },
+  crash: () => { noise(0.8, 1, 420); tone(130, 26, 0.7, 0.9); noise(0.25, 0.4, 2800); tone(540, 500, 0.5, 0.1, 'square') },
   deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },

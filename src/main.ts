@@ -127,6 +127,7 @@ function onEvent(e: SimEvent): void {
     else if (recoil) sound.cannon()
     else if (kind === 'dash') sound.dash()
     else if (kind === 'channel') sound.deflate()
+    else if (kind === 'spin') sound.crash()
     else if (e.slot === 3) sound.ult()
     else sound.skill()
   } else if (e.type === 'hit') {
@@ -134,7 +135,7 @@ function onEvent(e: SimEvent): void {
     if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible && mine) pop('Bung sớm!', f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop(f.char === 'ta' ? 'Bổ sớm!' : 'Bung sớm!', f.x, 2.4, f.z)
   else if (e.type === 'fall' && audible) sound.fall()
 }
 
@@ -155,10 +156,13 @@ function tick(): void {
   state.events.forEach(onEvent)
   if (match) score(match)
   if (mode === 'menu') { if ((state.winner !== null || match?.over) && (overFor += DT) > 1.6) start('menu'); return }
-  for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió, dồn dập dần
-    const full = f.act!.t / skillOf(f, 3).active
-    if (Math.floor(f.act!.t * 5) !== Math.floor((f.act!.t - DT) * 5)) sound.suck(full)
+  for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió hoặc tiếng búa vù vù, dồn dập dần
+    const { t } = f.act!
+    const full = t / skillOf(f, 3).active
+    const beat = (at: number) => Math.floor(f.char === 'ta' ? 1.6 * at + 0.7 * at * at : at * 5)
+    if (beat(t) !== beat(t - DT)) (f.char === 'ta' ? sound.whoosh : sound.suck)(full)
   }
+  for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
   if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
     for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who]!.launched)) {

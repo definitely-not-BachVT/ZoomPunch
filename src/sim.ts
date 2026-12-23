@@ -72,7 +72,7 @@ export type SimEvent =
   | { type: 'land'; who: number; x: number; z: number }
   | { type: 'timed'; who: number; x: number; z: number }
   | { type: 'cast'; who: number; slot: Slot }
-  | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number }
+  | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number; /** Riêng búa của Tạ: dải dài chừng nào. */ length?: number }
   | { type: 'hit'; who: number; by: number; slot: Slot; speed: number; timed: boolean; combo: number }
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
@@ -473,7 +473,7 @@ function runSlams(s: State, hits: Hit[]): void {
   s.slams = s.slams.filter(w => {
     w.left -= DT
     if (w.left > 1e-9) return true
-    s.events.push({ type: 'strike', who: w.owner, slot: 3, x: w.x, z: w.z, dx: w.dx, dz: w.dz })
+    s.events.push({ type: 'strike', who: w.owner, slot: 3, x: w.x, z: w.z, dx: w.dx, dz: w.dz, length: w.length })
     const skill = skillOf(s.f[w.owner]!, 3)
     for (const to of foesOf(s, w.owner)) {
       const x = s.f[to]!.x - w.x
