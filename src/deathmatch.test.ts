@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createBot, rng } from './bot.ts'
+import { rng } from './arena.ts'
+import { createBot } from './bot.ts'
 import { CHARACTERS, MODES, type CharId } from './data.ts'
 import { advance, createDeathmatch, POINTS, ranking, RULES, type Match } from './deathmatch.ts'
 import { cooldownOf, createMatch, createState, DT, IDLE, step, type SimEvent, type State } from './sim.ts'

@@ -1,5 +1,6 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, tileAt, type CharId, type Mode, type Skill, type Slot } from './data.ts'
+import { createArena, runArena, tileAt, windOf, type Arena } from './arena.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, GRIP, HEAVY, LEAP_REACH, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
@@ -84,6 +85,7 @@ export type State = {
   /** Từ hai người trở lên, ai cũng là đối thủ của nhau. */
   f: [Fighter, Fighter, ...Fighter[]]
   slams: Slam[]
+  arena: Arena
   events: SimEvent[]
   /** Người cuối cùng còn trên sàn. null: đang đấu. 'draw': những người cuối rơi cùng lúc. */
   winner: number | 'draw' | null
@@ -125,9 +127,9 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
   }
 }
 
-/** Mọi người đứng đều trên một vòng tròn giữa sàn, nhìn vào giữa. */
+/** Mọi người đứng đều trên một vòng tròn giữa sàn, nhìn vào giữa. Có seed thì sàn ngẫu nhiên và có biến cố. */
 export const createState = (...chars: [CharId, CharId, ...CharId[]]): State => createMatch('duel', chars)
-export function createMatch(mode: Mode, chars: readonly CharId[]): State {
+export function createMatch(mode: Mode, chars: readonly CharId[], seed?: number): State {
   const { cols, rows, ring, cd } = MODES[mode]
   const f = chars.map((char, n) => {
     const a = Math.PI + (n * 2 * Math.PI) / chars.length
@@ -137,12 +139,13 @@ export function createMatch(mode: Mode, chars: readonly CharId[]): State {
     ;[fighter.fx, fighter.fz] = snap8(-Math.cos(a), -Math.sin(a))
     return fighter
   }) as State['f']
-  return { mode, t: 0, f, slams: [], events: [], winner: null }
+  return { mode, t: 0, f, slams: [], arena: createArena(mode, seed), events: [], winner: null }
 }
 
 export function step(s: State, inputs: readonly Input[]): void {
   s.events = []
   s.t += DT
+  runArena(s.arena, s.mode, DT)
   // Tính lực hút trước khi ai đó di chuyển, để kết quả không phụ thuộc thứ tự người chơi.
   const pulls = s.f.map((_, i) => pullOn(s, i))
   s.f.forEach((_, i) => control(s, i, inputs[i]!)) // tất cả cùng ngắm theo vị trí cũ
@@ -266,8 +269,9 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     return
   }
 
-  let vx = f.kx + pull[0]
-  let vz = f.kz + pull[1]
+  const wind = isImmune(f) || f.falling ? [0, 0] as const : windOf(s.arena)
+  let vx = f.kx + pull[0] + wind[0]
+  let vz = f.kz + pull[1] + wind[1]
   if (act?.phase === 'active' && skill!.recoil) {
     vx -= (act.dx * skill!.recoil) / skill!.active
     vz -= (act.dz * skill!.recoil) / skill!.active
@@ -309,7 +313,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     left -= t
     if (t < tl) break
     f.y = 0
-    const tile = tileAt(f.x, f.z, s.mode)
+    const tile = tileAt(s.arena, f.x, f.z)
     if (tile === undefined) {
       f.falling = true
       f.launched = true

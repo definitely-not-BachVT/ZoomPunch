@@ -115,9 +115,11 @@ export class Floor {
   private target = -1
 
   private readonly mode: Mode
+  private tiles: readonly string[]
 
   constructor(mode: Mode, anisotropy: number) {
     this.mode = mode
+    this.tiles = MODES[mode].tiles
     const { cols, rows } = MODES[mode]
     const flat = (w: number, d: number, color: string, order: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color, ...LAYER }))
@@ -160,8 +162,16 @@ export class Floor {
   }
 
   private kind(tile: number): number {
-    const { tiles, cols } = MODES[this.mode]
-    return KINDS.indexOf(tiles[Math.floor(tile / cols)]![tile % cols] as '.')
+    const { cols } = MODES[this.mode]
+    return KINDS.indexOf(this.tiles[Math.floor(tile / cols)]![tile % cols] as '.')
+  }
+
+  /** Trải mặt sàn của ván mới. */
+  lay(tiles: readonly string[]): void {
+    this.tiles = tiles
+    this.target = -1
+    const { cols, rows } = MODES[this.mode]
+    for (let t = 0; t < cols * rows; t++) this.paint(t, this.kind(t))
   }
 
   private paint(tile: number, kind: number): void {

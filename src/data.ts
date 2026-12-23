@@ -164,10 +164,16 @@ const BIG_ARENA = [
   '.....................',
 ]
 export type Mode = 'duel' | 'deathmatch'
-/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. */
-export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
-  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1 },
-  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6 },
+/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. events: biến cố đầu diễn ra lúc nào, các lần sau cách nhau bao lâu. */
+export const MODES: Record<Mode, { events: { first: number; gap: readonly [number, number] }; tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1, events: { first: 6, gap: [8, 10] } },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6, events: { first: 15, gap: [15, 20] } },
 }
-export const tileAt = (x: number, z: number, mode: Mode = 'duel'): string | undefined => MODES[mode].tiles[Math.floor(z)]?.[Math.floor(x)]
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5 }
+/** Sàn ngẫu nhiên: mỗi loại ô có chừng này cặp đối xứng qua tâm. */
+export const LAYOUT: Record<Mode, Record<string, number>> = { duel: { i: 6, r: 3 }, deathmatch: { i: 9, r: 5 } }
+export type EventKind = 'wind'
+/** Báo trước mọi biến cố chừng này giây. */
+export const WARN = 2
+/** Biến cố trên sàn. time: kéo dài bao lâu; speed: gió đẩy mọi người, ô/giây, phải chậm hơn người đi chậm nhất. */
+export const EVENTS = { wind: { name: 'Gió', icon: 'gio', time: 5, speed: 0.8 } } as const satisfies Record<EventKind, { name: string; icon: string; time: number }  & Record<string, unknown>>

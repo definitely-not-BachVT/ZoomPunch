@@ -1,6 +1,7 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
-import { CHARACTERS, MODES, TIMED, tileAt, type CharId, type Mode, type Slot } from './data.ts'
+import { tileAt, type Arena } from './arena.ts'
+import { CHARACTERS, MODES, TIMED, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
 import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
@@ -124,6 +125,25 @@ function streakParts(): { mesh: THREE.Mesh; mid: number; after: number }[] {
   }))
 }
 
+/** Vệt gió dài 2 ô dọc +x, lượn nhẹ rồi cuộn ở đầu. */
+function gustShape(width: number): THREE.BufferGeometry {
+  const at = (k: number): [number, number] => {
+    if (k < 0.7) return [(k / 0.7) * 2, 0.12 * Math.sin((k / 0.7) * Math.PI * 2)]
+    const a = ((k - 0.7) / 0.3) * Math.PI * 1.4
+    return [2 + 0.24 * Math.sin(a), -0.24 + 0.24 * Math.cos(a)]
+  }
+  const STEPS = 28
+  const side = (sign: number) => Array.from({ length: STEPS + 1 }, (_, n) => {
+    const k = n / STEPS
+    const [x, y] = at(k)
+    const [u, v] = at(k + 0.001)
+    const d = Math.hypot(u - x, v - y) || 1
+    const w = (sign * width * Math.min(1, 0.25 + k * 2)) / 2 // đuôi thon lại
+    return new THREE.Vector2(x - ((v - y) / d) * w, y + ((u - x) / d) * w)
+  })
+  return new THREE.ShapeGeometry(new THREE.Shape([...side(1), ...side(-1).reverse()])).rotateX(-Math.PI / 2)
+}
+
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
 export class View {
@@ -157,6 +177,9 @@ export class View {
   private readonly look = { x: MODES.duel.cols / 2, z: MODES.duel.rows / 2, zoom: 1 }
   private focus: { who: number; left: number } | null = null
   private shake = 0
+  /** Còn bao lâu nữa thả thêm một vệt gió. */
+  private gust = 0
+  private readonly gustParts = [gustShape(0.27), gustShape(0.14)]
 
   private constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
@@ -245,9 +268,11 @@ export class View {
     return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0] }
   }
 
-  /** Bắt đầu trận mới với chừng này người. */
-  reset(mode: Mode, count: number): void {
-    this.setArena(mode)
+  /** Bắt đầu trận mới. */
+  reset(s: State): void {
+    const count = s.f.length
+    this.setArena(s.mode)
+    this.floor.lay(s.arena.tiles)
     while (this.actors.length < count) {
       const n = this.actors.length
       this.arrows.push(this.arrow(COLORS[n]!, n > 0))
@@ -292,7 +317,7 @@ export class View {
         for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || z) this.floor.dent(e.x + x, e.z + z, x && z ? 0.06 : 0.12, c.dwell)
       }
       this.shake = Math.max(this.shake, FEEL[c.id].jolt)
-      this.dust(e.x, e.z, c.dust, tileAt(e.x, e.z, this.mode) === 'i')
+      this.dust(e.x, e.z, c.dust, tileAt(s.arena, e.x, e.z) === 'i')
     } else if (e.type === 'timed') {
       this.blast(e.x, e.z, 0.9)
     } else if (e.type === 'strike') {
@@ -302,7 +327,7 @@ export class View {
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, skill.kind === 'throw' ? TOSS : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
       if (skill.recoil) { this.airRings(e, f.y, skill.range); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
-      if (e.length) this.crash(e, e.length)
+      if (e.length) this.crash(e, e.length, s.arena)
       if (skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
       this.burst(f, e.timed)
@@ -342,6 +367,7 @@ export class View {
     for (let i = s.f.length; i < this.rings.length; i++) this.rings[i]!.visible = false
     this.telegraphs(s, at, player)
     this.slams(s)
+    this.wind(s.arena, dt)
 
     const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
@@ -564,21 +590,21 @@ export class View {
   }
 
   /** Búa chạm sàn: sàn lõm theo, bụi chạy dọc hết dải, búa nằm lại một chút rồi biến mất. */
-  private crash(e: { x: number; z: number; dx: number; dz: number }, length: number): void {
+  private crash(e: { x: number; z: number; dx: number; dz: number }, length: number, arena: Arena): void {
     this.shake = 1.6
     const tiles = new Set<string>()
     for (let d = 0.5; d < length; d += 0.5) for (const side of [-1, 0, 1]) {
       const x = e.x + e.dx * d - e.dz * side
       const z = e.z + e.dz * d + e.dx * side
       const tile = `${Math.floor(x)},${Math.floor(z)}`
-      if (tiles.has(tile) || tileAt(x, z, this.mode) === undefined) continue
+      if (tiles.has(tile) || tileAt(arena, x, z) === undefined) continue
       tiles.add(tile)
       this.floor.dent(x, z, this.depth(d < 4 ? (side ? 0.25 : 0.45) : 0.12), 0.16)
     }
     for (let d = 1.5; d < length; d += 1.3) for (const side of d < 4 ? [-1, 1] : [Math.round(d) % 2 ? 0.6 : -0.6]) {
       const x = e.x + e.dx * d - e.dz * side
       const z = e.z + e.dz * d + e.dx * side
-      const tile = tileAt(x, z, this.mode)
+      const tile = tileAt(arena, x, z)
       if (tile !== undefined) this.dust(x, z, 3, tile === 'i', d * 0.03)
     }
     this.add(this.giant(e, 1, 1), 0.4, (k, m) => { ;(m.material as THREE.MeshBasicMaterial).opacity = Math.min(1, (1 - k) * 2.5) })
@@ -610,6 +636,40 @@ export class View {
     }
   }
 
+  /** Sắp có gió: mũi tên trắng trên khắp sàn. Đang thổi: các vệt gió bay ngang; giảm chuyển động thì giữ mũi tên. */
+  private wind(a: Arena, dt: number): void {
+    const h = a.on.find(o => o.kind === 'wind')
+    if (!h) return
+    const turn = Math.atan2(-h.dz, h.dx)
+    if (h.warn > 0 || this.reduced) {
+      const slide = this.reduced ? 0 : (h.warn * 1.2) % 1
+      for (let x = a.cols / 2 % 4; x < a.cols; x += 4) for (let z = a.rows / 2 % 3; z < a.rows; z += 3) {
+        for (const [k, tint, order] of [[2.6, '#2b2a33', 5.6], [1.9, '#ffffff', 5.7]] as const) {
+          const shape = new THREE.Shape([[0.24, 0], [-0.17, -0.25], [-0.07, 0], [-0.17, 0.25]].map(([u, v]) => new THREE.Vector2(u! * k, v! * k)))
+          const m = this.flat(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), tint, order, h.warn > 0 ? 1 : 0.5)
+          m.position.set(x + h.dx * (0.5 - slide), 0, z + h.dz * (0.5 - slide))
+          m.rotation.y = turn
+          this.live.add(m)
+        }
+      }
+      return
+    }
+    this.gust -= dt
+    if (this.gust > 0 || dt === 0) return
+    this.gust = 0.05
+    const x = Math.random() * (a.cols + 4) - 2
+    const z = Math.random() * (a.rows + 4) - 2
+    const front = Math.random() < 0.4 // số ít bay trước mặt mọi người
+    this.gustParts.forEach((g, n) => {
+      const m = this.flat(g, n ? '#ffffff' : '#2b2a33', (front ? 56 : 17) + n * 0.1, 1)
+      m.rotation.y = turn
+      this.add(m, 0.8, (k, part) => {
+        part.position.set(x + h.dx * (k * 5 - 3.5), 0.7, z + h.dz * (k * 5 - 3.5))
+        ;(part.material as THREE.MeshBasicMaterial).opacity = Math.min(1, 2.5 * Math.sin(Math.PI * k)) * (n ? 1 : 0.8)
+      })
+    })
+  }
+
   private add(mesh: THREE.Mesh, life: number, tick: Fx['tick']): void {
     this.scene.add(mesh)
     tick(0, mesh)
@@ -623,7 +683,7 @@ export class View {
 
   private free(m: THREE.Mesh): void {
     if (m.userData.shared) return
-    if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc) m.geometry.dispose()
+    if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc && !this.gustParts.includes(m.geometry)) m.geometry.dispose()
     ;(m.material as THREE.Material).dispose()
   }
 

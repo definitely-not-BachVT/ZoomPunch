@@ -82,6 +82,9 @@ export const sound = {
   firstBlood: () => { tone(196, 98, 0.6, 0.35, 'sawtooth'); tone(784, 1047, 0.4, 0.22, 'triangle', 0.12) },
   revenge: () => { tone(330, 220, 0.14, 0.3, 'sawtooth'); tone(660, 880, 0.32, 0.26, 'triangle', 0.14) },
   respawn: () => tone(1100, 420, 0.5, 0.14),
+  /** Báo sắp có biến cố trên sàn. */
+  alarm: () => { for (const n of [0, 0.18]) tone(880, 860, 0.13, 0.2, 'square', n) },
+  wind: () => { noise(0.9, 0.35, 900); tone(240, 330, 0.7, 0.04) },
   win: () => [523, 659, 784, 1047].forEach((f, n) => tone(f, f, 0.28, 0.3, 'triangle', n * 0.12)),
   lose: () => [392, 330, 262].forEach((f, n) => tone(f, f, 0.32, 0.3, 'triangle', n * 0.16)),
 }

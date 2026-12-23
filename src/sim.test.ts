@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CHARACTERS, COLS, type CharId, type Slot, STUN } from './data.ts'
-import { createBot, rng } from './bot.ts'
+import { rng } from './arena.ts'
+import { createBot } from './bot.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']

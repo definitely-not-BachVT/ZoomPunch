@@ -1,5 +1,6 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
-import { MODES, tileAt, type Mode, type Slot } from './data.ts'
+import { tileAt, windOf, type Arena } from './arena.ts'
+import { CHARACTERS, MODES, type Mode, type Slot } from './data.ts'
 import { escapes, falls, isChanneling, landIn, laneOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
@@ -8,16 +9,6 @@ const DELAY = 16
 type Lane = { x: number; z: number; dx: number; dz: number }
 /** lane: dải búa của Tạ sắp bổ, đang đổ xuống thì ưu tiên hơn đang xoay. */
 type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null }
-
-/** Bộ sinh số ngẫu nhiên có hạt giống (mulberry32), để trận nào cũng chạy lại được. */
-export function rng(seed: number): () => number {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 const edge = (mode: Mode, x: number, z: number) => Math.min(x, MODES[mode].cols - x, z, MODES[mode].rows - z)
 
@@ -78,8 +69,8 @@ export function createBot(me: number, random: () => number): (s: State) => Input
       return { mx, mz, press: random() < 0.6 ? escapes(f)[0] ?? null : null, jump: tap, hold }
     }
     if (!f.act) saving = false
-    if (f.act?.phase !== 'windup' && !spinning) [mx, mz] = steer(s.mode, f, o, random)
-    const slot = choose(s.mode, f, o, random)
+    if (f.act?.phase !== 'windup' && !spinning) [mx, mz] = against(windOf(s.arena), f, steer(s.mode, f, o, random))
+    const slot = choose(s.mode, s.arena, f, o, random)
     if (slot !== null) {
       // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút. Luật làm tròn về 8 hướng như người chơi.
       miss = (random() - 0.5) * 0.4
@@ -103,6 +94,15 @@ function aimed(f: Fighter, o: Seen): boolean {
   const along = x * act.dx + z * act.dz
   const skill = skillOf(f, act.slot)
   return along > 0 && along < laneOf(skill, act) - 0.5 && Math.abs(x * act.dz - z * act.dx) < skill.half! * 0.6
+}
+
+/** Lái bù lại phần bị gió đẩy. */
+function against([wx, wz]: readonly [number, number], f: Fighter, [x, z]: [number, number]): [number, number] {
+  const { speed } = CHARACTERS[f.char]
+  const mx = x - wx / speed
+  const mz = z - wz / speed
+  const len = Math.max(1, Math.hypot(mx, mz))
+  return [mx / len, mz / len]
 }
 
 function steer(mode: Mode, f: Fighter, o: Seen, random: () => number): [number, number] {
@@ -137,7 +137,7 @@ function steer(mode: Mode, f: Fighter, o: Seen, random: () => number): [number, 
   return len < 0.15 ? [0, 0] : [x / len, z / len]
 }
 
-function choose(mode: Mode, f: Fighter, o: Seen, random: () => number): Slot | null {
+function choose(mode: Mode, arena: Arena, f: Fighter, o: Seen, random: () => number): Slot | null {
   if (f.act || f.stun || o.launched && random() < 0.7) return null
   const dx = o.x - f.x
   const dz = o.z - f.z
@@ -161,7 +161,7 @@ function choose(mode: Mode, f: Fighter, o: Seen, random: () => number): Slot | n
     if (!ready(slot) || !lined(slot) || random() > chance) continue
     if (k.kind === 'dash') {
       const end = k.range + 0.8
-      if (d < k.range + 0.3 && tileAt(f.x + (dx / d) * end, f.z + (dz / d) * end, mode) !== undefined) return slot
+      if (d < k.range + 0.3 && tileAt(arena, f.x + (dx / d) * end, f.z + (dz / d) * end) !== undefined) return slot
     } else if (d < k.range * 0.95) return slot
   }
   return ready(0) && d < skillOf(f, 0).range && random() < 0.7 ? 0 : null
