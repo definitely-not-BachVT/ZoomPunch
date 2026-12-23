@@ -10,15 +10,20 @@ import { cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFal
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const IDS = Object.keys(CHARACTERS) as CharId[]
-const KEYS: Record<string, Slot> = { KeyJ: 0, KeyK: 1, KeyL: 2, KeyI: 3 }
-const LETTERS = ['J', 'K', 'L', 'I']
-const MOVES: Record<string, [number, number]> = { KeyW: [0, -1], KeyA: [-1, 0], KeyS: [0, 1], KeyD: [1, 0] }
+/** Bộ phím của một người. moves, skills, jump: mã phím; letters: chữ in trên nút, theo thứ tự chiêu; go, hop: chữ của phím di chuyển và phím nhún. */
+type Pad = { moves: Record<string, [number, number]>; skills: Record<string, Slot>; jump: string; letters: string[]; go: string[]; hop: string }
+const WASD = { KeyW: [0, -1], KeyA: [-1, 0], KeyS: [0, 1], KeyD: [1, 0] } satisfies Pad['moves']
+const SOLO: Pad = { moves: WASD, skills: { KeyJ: 0, KeyK: 1, KeyL: 2, KeyI: 3 }, jump: 'Space', letters: ['J', 'K', 'L', 'I'], go: ['W', 'A', 'S', 'D'], hop: 'Cách' }
+const DUO: Pad[] = [
+  { moves: WASD, skills: { KeyF: 0, KeyG: 1, KeyH: 2, KeyR: 3 }, jump: 'Space', letters: ['F', 'G', 'H', 'R'], go: ['W', 'A', 'S', 'D'], hop: 'Cách' },
+  { moves: { ArrowUp: [0, -1], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowRight: [1, 0] }, skills: SOLO.skills, jump: 'Enter', letters: SOLO.letters, go: ['↑', '←', '↓', '→'], hop: 'Enter' },
+]
 
 const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, events: true, light: false, autoLight: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
+const settings = { zoom: 1, focus: true, events: true, light: false, autoLight: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, char2: 'bong' as CharId, match: 'duel' as Mode | 'duo' }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -28,7 +33,13 @@ try {
 } catch { /* bộ nhớ bị chặn hoặc hỏng: dùng mặc định */ }
 settings.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, settings.zoom))
 if (!IDS.includes(settings.char)) settings.char = 'loxo'
-if (!Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
+if (!IDS.includes(settings.char2)) settings.char2 = 'bong'
+if (settings.match !== 'duo' && !Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
+
+const isDuo = () => settings.match === 'duo'
+const pads = () => (isDuo() ? DUO : [SOLO])
+/** Người chơi này trên màn hình gọi là gì. */
+const called = (i: number) => (isDuo() ? `P${i + 1}` : i ? 'Máy' : 'Bạn')
 
 function applySettings(): void {
   view.zoom = mode === 'menu' ? (match ? 0.85 : 1) : settings.zoom
@@ -57,10 +68,10 @@ let bots: (ReturnType<typeof createBot> | null)[] // null: người chơi
 let clock = 0
 let overFor = 0
 let flightStart: ({ x: number; z: number } | null)[] = []
-const held = new Set<string>()
-let queued: Slot | null = null
-let jump = false
-let hold = false // đang giữ phím hoặc nút Ult
+let humans = 0 // mấy người đầu danh sách là người chơi
+/** Phím từng người đang bấm. hold: đang giữ phím hoặc nút Ult. */
+const hands = [0, 1].map(() => ({ held: new Set<string>(), queued: null as Slot | null, jump: false, hold: false }))
+const letGo = () => { for (const h of hands) { h.held.clear(); h.hold = false } }
 let view: View
 
 function start(next: 'menu' | 'play'): void {
@@ -68,40 +79,43 @@ function start(next: 'menu' | 'play'): void {
   paused = false
   const rest = IDS.filter(id => id !== settings.char)
   const dm = settings.match === 'deathmatch'
+  humans = next === 'menu' ? 0 : pads().length
   // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
-  const foes = dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
+  const foes = isDuo() ? [settings.char2] : dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
   const seed = Math.floor(Math.random() * 2 ** 31)
-  state = createMatch(settings.match, [settings.char, ...foes], settings.events ? seed : undefined)
+  state = createMatch(dm ? 'deathmatch' : 'duel', [settings.char, ...foes], settings.events ? seed : undefined)
   match = dm ? createDeathmatch(state.f.length) : null
   before = structuredClone(state)
   const random = rng(seed)
-  bots = state.f.map((_, i) => (i === 0 && next !== 'menu' ? null : createBot(i, random)))
+  bots = state.f.map((_, i) => (i < humans ? null : createBot(i, random)))
   clock = 0
   overFor = 0
   warned = -9
   flightStart = state.f.map(() => null)
-  queued = null
-  jump = false
-  hold = false
-  view.reset(state)
+  letGo()
+  for (const h of hands) { h.queued = null; h.jump = false }
+  view.reset(state, isDuo())
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
   tags = null
   resetScreen()
   document.body.classList.toggle('dm', match !== null)
+  document.body.classList.toggle('duo', isDuo())
   $('menu').hidden = next !== 'menu'
   $('hud').hidden = next !== 'play'
   if (next === 'play') buildHud()
   applySettings()
 }
 
-function readInput(): Input {
+function readInput(i: number): Input {
+  const h = hands[i]!
+  const { moves } = pads()[i]!
   let mx = 0
   let mz = 0
-  for (const code of held) { mx += MOVES[code]![0]; mz += MOVES[code]![1] }
-  const input = { mx, mz, press: queued, jump, hold }
-  queued = null
-  jump = false
+  for (const code of h.held) { mx += moves[code]![0]; mz += moves[code]![1] }
+  const input = { mx, mz, press: h.queued, jump: h.jump, hold: h.hold }
+  h.queued = null
+  h.jump = false
   return input
 }
 
@@ -122,7 +136,7 @@ function onEvent(e: SimEvent): void {
       if (d >= 2 && audible && mine) pop(`Văng ${d} ô!`, f.x, 2, f.z)
     }
   } else if (e.type === 'timed') {
-    if (audible && e.who === 0) sound.timed()
+    if (audible && e.who < humans) sound.timed()
   } else if (e.type === 'cast' && e.slot === 3 && audible) {
     sound.charge()
     if (mine) pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
@@ -164,7 +178,7 @@ function score(m: Match): void {
 
 function tick(): void {
   before = structuredClone(state)
-  step(state, bots.map(bot => (mode === 'over' ? IDLE : bot ? bot(state) : readInput())))
+  step(state, bots.map((bot, i) => (mode === 'over' ? IDLE : bot ? bot(state) : readInput(i))))
   state.events.forEach(onEvent)
   if (match) score(match)
   if (mode === 'menu') { if ((state.winner !== null || match?.over) && (overFor += DT) > 1.6) start('menu'); return }
@@ -207,6 +221,7 @@ function showResult(): void {
   if (match) showRanking(match)
   else showWinner()
   $<HTMLDialogElement>('result').showModal()
+  if (isDuo()) $('result').focus() // hai người đang bấm Enter và phím cách liên tục, đừng để lỡ vào ván mới
 }
 
 function showRanking(m: Match): void {
@@ -223,11 +238,12 @@ function showRanking(m: Match): void {
 function showWinner(): void {
   const { winner, f: [me, foe] } = state
   const [title, text] = winner === 'draw' ? ['Hòa!', 'Cả hai rơi cùng lúc.']
+    : isDuo() ? [`${called(winner!)} thắng!`, `${called(1 - winner!)} đã rơi khỏi sàn.`]
     : winner === 0 ? ['Bạn thắng!', `${CHARACTERS[foe.char].name} đã rơi khỏi sàn.`]
     : ['Máy thắng!', `${CHARACTERS[me.char].name} đã rơi khỏi sàn.`]
   $('result-title').textContent = title
   $('result-text').textContent = `${text} Trận dài ${Math.round(state.t)} giây.`
-  if (winner === 0) sound.win()
+  if (winner === 0 || (isDuo() && winner !== 'draw')) sound.win()
   else sound.lose()
 }
 
@@ -245,56 +261,66 @@ function pop(text: string, x: number, y: number, z: number): void {
 
 let tags: HTMLElement[] | null = null
 let warned = -9 // lúc kêu bíp gần nhất
+const OVERLAP = { x: 60, y: 30, push: 30 }
+const OVERLAP_DUO = { x: 84, y: 48, push: 42 } // nhãn của người chơi to hơn nhãn máy
 function updateTags(): void {
   if (mode === 'menu') { tags?.forEach(t => t.remove()); tags = null; return }
-  tags ??= (match ? PEOPLE.map((p, i) => sign(i, 14) + p.name) : ['Bạn', 'Máy']).map((t, i) => {
+  tags ??= (match ? PEOPLE.map((p, i) => sign(i, 14) + p.name) : state.f.map((_, i) => called(i))).map((t, i) => {
     const el = document.createElement('div')
-    el.className = i ? 'tag' : 'tag you'
-    el.innerHTML = i ? t : 'Bạn'
+    el.className = i >= humans ? 'tag' : i ? 'tag you two' : 'tag you'
+    el.innerHTML = i || isDuo() ? t : 'Bạn'
     $('pops').append(el)
     return el
   })
-  const me = tags[0]!
-  if (view.danger && !me.classList.contains('danger') && !paused && state.t - warned > 0.6) { sound.danger(); warned = state.t }
-  me.classList.toggle('danger', view.danger)
-  const all = match !== null || settings.zoom <= 0.7 // nhìn gần thì chỉ cần nhãn của mình
+  tags.slice(0, humans).forEach((el, i) => {
+    const danger = view.danger[i]!
+    if (danger && !el.classList.contains('danger') && !paused && state.t - warned > 0.6) { sound.danger(); warned = state.t }
+    el.classList.toggle('danger', danger)
+  })
+  const all = match !== null || humans === 2 || settings.zoom <= 0.7 // nhìn gần thì chỉ cần nhãn của mình
   const at = state.f.map(f => view.project(f.x, f.y + (match ? 1.95 : 1.6), f.z))
   // Hai nhãn sát nhau thì tách ra hai bên
-  const close = !match && all && Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
+  const gap = humans === 2 ? OVERLAP_DUO : OVERLAP
+  const close = !match && all && Math.abs(at[0]!.x - at[1]!.x) < gap.x && Math.abs(at[0]!.y - at[1]!.y) < gap.y
   tags.forEach((el, i) => {
-    const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
+    const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -gap.push : gap.push) : 0
     el.style.left = `${at[i]!.x + push}px`
-    el.style.top = `${i ? at[i]!.y : Math.max(52, at[i]!.y)}px` // nhãn của mình không ra khỏi mép trên
-    el.hidden = state.f[i]!.falling || (i > 0 && !all) || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
+    el.style.top = `${i >= humans ? at[i]!.y : Math.max(52, at[i]!.y)}px` // nhãn của mình không ra khỏi mép trên
+    el.hidden = state.f[i]!.falling || (i > 0 && !all) || (i >= humans && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
   })
 }
 
 // ---------- giao diện trong trận
-type SkillView = { button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string }
+type SkillView = { who: number; slot: Slot; button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string }
 let skillViews: SkillView[] = []
 let effectViews: { el: HTMLElement; shown: string }[] = []
 
 function buildHud(): void {
   ;(['me', 'foe'] as const).forEach((id, i) => {
     const c = CHARACTERS[state.f[i]!.char]
-    $(id).innerHTML = `${face(c.id)}<div><i>${i ? 'Máy' : 'Bạn'}</i><b>${c.name}</b></div><div class="effects"></div>`
+    $(id).innerHTML = `${face(c.id)}<div><i>${called(i)}</i><b>${c.name}</b></div><div class="effects"></div>`
   })
   effectViews = [...document.querySelectorAll<HTMLElement>('.effects')].map(el => ({ el, shown: '' }))
+  // Chung máy thì P1 ở góc trái, P2 ở góc phải, đúng chỗ ngồi
+  const rows = isDuo() ? [$('skills-left'), $('skills')] : [$('skills')]
+  $('skills-left').replaceChildren()
   $('skills').replaceChildren()
-  skillViews = ([1, 2, 3] as const).map(slot => {
-    const skill = skillOf(state.f[0], slot)
+  $('hint').innerHTML = pads().map(p => `<p>${p.go.map(k => `<kbd>${k}</kbd>`).join('')} di chuyển <kbd>${p.letters[0]}</kbd> đánh thường <kbd>${p.hop}</kbd> nhún</p>`).join('')
+  skillViews = pads().flatMap(({ letters }, who) => ([1, 2, 3] as const).map(slot => {
+    const skill = skillOf(state.f[who]!, slot)
+    const h = hands[who]!
     const button = document.createElement('button')
     button.type = 'button'
     button.className = slot === 3 ? 'skill ult' : 'skill'
     button.title = skill.desc
-    button.innerHTML = `<kbd aria-hidden="true">${LETTERS[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
-    button.setAttribute('aria-keyshortcuts', LETTERS[slot]!)
+    button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
+    button.setAttribute('aria-keyshortcuts', letters[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
-    button.addEventListener('pointerdown', e => { e.preventDefault(); queued = slot; if (slot === 3) hold = true })
-    button.addEventListener('click', e => { if (e.detail === 0) queued = slot })
-    $('skills').append(button)
-    return { button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
-  })
+    button.addEventListener('pointerdown', e => { e.preventDefault(); h.queued = slot; if (slot === 3) h.hold = true })
+    button.addEventListener('click', e => { if (e.detail === 0) h.queued = slot })
+    rows[who]!.append(button)
+    return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
+  }))
 }
 
 /** Bảng báo biến cố: nền vàng đếm ngược lúc sắp tới, nền giấy lúc đang diễn ra. */
@@ -312,10 +338,10 @@ function updateHud(): void {
   if (mode === 'menu') return
   updateBanner()
   if (match) updateScreen(match)
-  skillViews.forEach((v, n) => {
-    const slot = (n + 1) as Slot
-    const cd = state.f[0].cds[slot]
-    v.veil.style.transform = `scaleY(${cd / cooldownOf(state, state.f[0], slot)})`
+  skillViews.forEach(v => {
+    const f = state.f[v.who]!
+    const cd = f.cds[v.slot]
+    v.veil.style.transform = `scaleY(${cd / cooldownOf(state, f, v.slot)})`
     const shown = cd > 0 ? String(Math.ceil(cd)) : ''
     if (shown !== v.shown) v.left.textContent = v.shown = shown
   })
@@ -336,8 +362,8 @@ function setZoom(z: number): void {
 function openSettings(): void {
   if (mode === 'over') return
   paused = mode === 'play'
-  held.clear()
-  hold = false
+  letGo()
+  $('keys').innerHTML = keysHtml()
   $('settings-title').textContent = paused ? 'Tạm dừng' : 'Cài đặt'
   $('resume').textContent = paused ? 'Chơi tiếp' : 'Xong'
   $('quit').hidden = !paused
@@ -345,10 +371,26 @@ function openSettings(): void {
   if (!d.open) d.showModal()
 }
 
+/** Bảng phím; chung máy thì phím P1 bên trái, P2 bên phải. */
+function keysHtml(): string {
+  const key = (keys: string[]) => keys.map(k => `<kbd>${k}</kbd>`).join('')
+  const does: [(p: Pad) => string[], string][] = [
+    [p => p.go, isDuo() ? 'Di chuyển' : 'Bay theo hướng'], [p => [p.hop], isDuo() ? 'Nhún' : 'Nhún lúc vòng chân sáng vàng'], [p => [p.letters[0]!], 'Đánh thường'], [p => [p.letters[1]!], 'Kỹ năng cơ bản 1'], [p => [p.letters[2]!], 'Kỹ năng cơ bản 2'],
+    [p => [p.letters[3]!], isDuo() ? 'Ult (Bông, Tạ: giữ rồi thả)' : 'Ult. Bông và Tạ phải giữ phím, thả ra mới tung chiêu'],
+  ]
+  return (isDuo() ? '<div class="who-keys"><b>P1</b><b>P2</b></div>' : '')
+    + does.map(([of, text]) => `<div>${pads().map(p => `<dt>${key(of(p))}</dt>`).join(`<dd>${text}</dd>`)}${isDuo() ? '' : `<dd>${text}</dd>`}</div>`).join('')
+    + `<div><dt>${key(['Cuộn chuột'])}</dt><dd>Nhìn gần hoặc xa</dd></div><div><dt>${key(['Esc'])}</dt><dd>Tạm dừng</dd></div>`
+}
+
+function skillsHtml(id: CharId, letters: string[], who: string): string {
+  const c = CHARACTERS[id]
+  return `<h3>${who}${c.name}</h3>` + c.skills.map((s, n) =>
+    `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? letters[0] : icon(s.id, 26)}</span><div><b>${s.name} (${letters[n]})</b><small>${s.desc}</small></div></div>`).join('')
+}
+
 function showHow(): void {
-  const c = CHARACTERS[settings.char]
-  $('how-skills').innerHTML = `<h3>${c.name}</h3>` + c.skills.map((s, n) =>
-    `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? 'J' : icon(s.id, 26)}</span><div><b>${s.name} (${LETTERS[n]})</b><small>${s.desc}</small></div></div>`).join('')
+  $('how-skills').innerHTML = pads().map(({ letters }, i) => skillsHtml(i ? settings.char2 : settings.char, letters, isDuo() ? `P${i + 1}: ` : '')).join('')
   const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông ba lần.' }
   $('how-events').innerHTML = '<h3>Sàn biến động</h3><p>Mỗi ván một mặt sàn khác. Biến cố nào cũng báo trước 2 giây. Tắt được trong Cài đặt.</p><div>' + [...Object.values(EVENTS), crack].map(e =>
     `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
@@ -361,13 +403,15 @@ function wire(): void {
     const a = k < 3 ? 0 : (k - 3) / 4
     return `<span aria-hidden="true" style="top: ${-1.6 * a * (1 - a)}em; color: var(${k < 3 ? '--paper' : '--yellow'})${c === 'P' ? '; font-size: 1.28em' : ''}">${c}</span>`
   }).join('')
-  $('roster').insertAdjacentHTML('beforeend', IDS.map(id => {
+  for (const [box, key] of [['roster', 'char'], ['roster2', 'char2']] as const) {
+    $(box).insertAdjacentHTML('beforeend', IDS.map(id => {
     const c = CHARACTERS[id]
-    return `<label class="choice"><input class="hidden" type="radio" name="char" value="${id}"${id === settings.char ? ' checked' : ''}>${face(id)}<span><span class="name">${c.name}</span><small>${c.tagline}</small></span></label>`
-  }).join(''))
-  $('roster').addEventListener('change', e => { settings.char = (e.target as HTMLInputElement).value as CharId; start('menu') })
+    return `<label class="choice"><input class="hidden" type="radio" name="${key}" value="${id}"${id === settings[key] ? ' checked' : ''}>${face(id)}<span><span class="name">${c.name}</span><small>${c.tagline}</small></span></label>`
+    }).join(''))
+    $(box).addEventListener('change', e => { settings[key] = (e.target as HTMLInputElement).value as CharId; start('menu') })
+  }
   for (const input of document.querySelectorAll<HTMLInputElement>('input[name=match]')) input.checked = input.value === settings.match
-  $('modes').addEventListener('change', e => { settings.match = (e.target as HTMLInputElement).value as Mode; start('menu') })
+  $('modes').addEventListener('change', e => { settings.match = (e.target as HTMLInputElement).value as typeof settings.match; start('menu') })
   $('pause').innerHTML = icon('pause', 24)
   $('zoom-in').innerHTML = icon('plus', 24)
   $('zoom-out').innerHTML = icon('minus', 24)
@@ -407,18 +451,22 @@ function wire(): void {
   addEventListener('keydown', e => {
     if (mode !== 'play' || paused || e.ctrlKey || e.metaKey || e.altKey) return
     if (e.code === 'Escape') { e.preventDefault(); openSettings(); return }
-    if (e.code in MOVES) held.add(e.code)
-    else if (e.code === 'Space') { if (!e.repeat) jump = true }
-    else if (e.code in KEYS) {
-      if (!e.repeat) queued = KEYS[e.code]!
-      if (KEYS[e.code] === 3) hold = true
-    }
-    else return
-    e.preventDefault()
+    pads().forEach((p, i) => {
+      const h = hands[i]!
+      const slot = p.skills[e.code]
+      if (e.code in p.moves) h.held.add(e.code)
+      else if (e.code === p.jump) { if (!e.repeat) h.jump = true }
+      else if (slot !== undefined) {
+        if (!e.repeat) h.queued = slot
+        if (slot === 3) h.hold = true
+      }
+      else return
+      e.preventDefault()
+    })
   })
-  addEventListener('keyup', e => { held.delete(e.code); if (KEYS[e.code] === 3) hold = false })
-  addEventListener('blur', () => { held.clear(); hold = false })
-  for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => { hold = false })
+  addEventListener('keyup', e => pads().forEach((p, i) => { hands[i]!.held.delete(e.code); if (p.skills[e.code] === 3) hands[i]!.hold = false }))
+  addEventListener('blur', letGo)
+  for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => { for (const h of hands) h.hold = false })
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
   $('stage').addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'menu') setZoom(settings.zoom * Math.exp(-e.deltaY * 0.0012)) }, { passive: false })
   addEventListener('resize', () => view.resize(innerWidth, innerHeight))
@@ -444,7 +492,7 @@ function frame(now: number): void {
   watchSpeed((now - last) / 1000)
   last = now
   if (!paused) for (clock += dt; clock >= DT; clock -= DT) tick()
-  view.render(state, before, clock / DT, paused ? 0 : dt, mode === 'menu' ? null : 0)
+  view.render(state, before, clock / DT, paused ? 0 : dt, humans)
   updateHud()
   updateTags()
 }

@@ -1,7 +1,7 @@
 :root {
   --ink: #2b2a33; --ink-soft: #55535f; --paper: #fff8ea; --paper-2: #eadfc8;
   --sky: #bfe3e6; --sky-2: #9fd0d5; --teal: #127a75; --teal-dark: #0c5c58;
-  --yellow: #f5b82e; --red: #cf3527; --red-dark: #a3261b; --you: #1f6fb8;
+  --yellow: #f5b82e; --red: #cf3527; --red-dark: #a3261b; --you: #1f6fb8; --two: #6a3fae;
   --display: "Baloo 2", "Be Vietnam Pro", sans-serif;
 }
 *, ::before, ::after { box-sizing: border-box; }
@@ -27,6 +27,7 @@ small { display: block; font-size: 14px; line-height: 1.35; color: var(--ink-sof
 @keyframes pop { 0% { transform: scale(.4); } 18% { transform: scale(1.12); } 30%, 70% { transform: scale(1); opacity: 1; } 100% { transform: translateY(-26px); opacity: 0; } }
 .tag { position: absolute; translate: -50% -100%; padding: 2px 9px 0; font: 800 13px/1.5 var(--display); background: var(--paper); border: 2px solid var(--ink); border-radius: 999px; }
 .tag.you { z-index: 1; translate: -50% calc(-100% - 8px); padding: 3px 14px 0; font-size: 19px; color: #fff; background: var(--you); border: 3px solid #fff; box-shadow: 0 0 0 3px var(--ink); }
+.tag.two { background: var(--two); }
 .tag.you::after { content: ''; position: absolute; left: 50%; top: 100%; width: 20px; height: 12px; translate: -50% 4px; background: var(--ink); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 
 .btn { min-height: 56px; padding: 4px 24px 0; font-size: 20px; color: var(--ink); background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 5px 0 var(--ink); cursor: pointer; }
@@ -43,6 +44,15 @@ kbd { display: inline-block; min-width: 34px; margin-right: 6px; padding: 2px 9p
 .logo span { position: relative; }
 #roster, #modes { display: grid; gap: 14px; width: 352px; margin: 0; padding: 0; border: 0; }
 #modes { grid-template-columns: 1fr 1fr; }
+#modes label:last-child { grid-column: 1 / -1; }
+#roster2 { display: none; }
+#roster legend, #roster2 legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Hai người: hai hàng chọn gọn, mỗi hàng ba nhân vật */
+.duo :is(#roster, #roster2) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 352px; margin: 0; padding: 0; border: 0; }
+.duo :is(#roster, #roster2) legend { position: static; width: auto; height: auto; margin-bottom: 6px; padding: 2px 12px 0; clip-path: none; font: 800 17px/1.5 var(--display); color: #fff; background: var(--you); border-radius: 999px; }
+.duo #roster2 legend { background: var(--two); }
+.duo :is(#roster, #roster2) .choice { flex-direction: column; gap: 2px; padding: 8px 4px 4px; }
+.duo :is(#roster, #roster2) small { display: none; }
 .choice { display: flex; align-items: center; gap: 14px; padding: 6px 10px; background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 5px 0 var(--ink); cursor: pointer; }
 .choice:has(:checked) { background: var(--yellow); }
 .choice:has(:focus-visible) { outline: 4px solid var(--teal); outline-offset: 3px; }
@@ -56,6 +66,7 @@ kbd { display: inline-block; min-width: 34px; margin-right: 6px; padding: 2px 9p
 .status div { line-height: 1; }
 .status i { font: 700 12px/1.1 "Be Vietnam Pro", sans-serif; color: var(--teal-dark); }
 .status.right i { color: var(--red-dark); }
+.duo .status i { color: var(--you); } .duo .status.right i { color: var(--two); }
 .status b { display: block; font-size: 17px; line-height: 1.05; }
 .effects { position: absolute; left: calc(100% + 8px); top: 3px; display: flex; gap: 6px; }
 .right .effects { left: auto; right: calc(100% + 8px); }
@@ -63,7 +74,8 @@ kbd { display: inline-block; min-width: 34px; margin-right: 6px; padding: 2px 9p
 #pause { position: fixed; left: 50%; top: 14px; translate: -50% 0; }
 #pause:active { translate: -50% 4px; }
 .zoom { position: fixed; right: 16px; top: 82px; display: grid; gap: 12px; }
-#skills { position: fixed; right: 20px; bottom: 14px; display: flex; align-items: flex-end; gap: 14px; }
+.skills { position: fixed; bottom: 14px; display: flex; align-items: flex-end; gap: 14px; }
+#skills { right: 20px; } #skills-left { left: 20px; }
 .skill { position: relative; display: flex; flex-direction: column; align-items: center; gap: 9px; min-width: 94px; padding: 0; font: inherit; color: #fff; background: none; border: 0; cursor: pointer; }
 .skill .disc { position: relative; display: grid; place-items: center; width: 76px; height: 76px; overflow: hidden; background: var(--red); border: 4px solid var(--ink); border-radius: 50%; box-shadow: 0 5px 0 var(--ink); }
 .skill.ult { color: var(--ink); }
@@ -110,9 +122,13 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #respawn { position: fixed; inset: 0; display: grid; align-content: center; justify-items: center; gap: 10px; background: rgb(43 42 51 / .4); pointer-events: none; }
 #respawn b { font: 800 120px/.9 var(--display); color: var(--yellow); paint-order: stroke fill; -webkit-text-stroke: 18px var(--ink); }
 #respawn span { display: flex; align-items: center; gap: 7px; padding: 3px 16px 0; font: 800 20px/1.5 var(--display); background: var(--paper); border: 2.5px solid var(--ink); border-radius: 999px; }
-#hint { position: fixed; left: 24px; bottom: 20px; padding: 8px 14px; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; transition: opacity .3s; }
+#hint { transition: opacity .3s; }
+#hint p { position: fixed; left: 24px; bottom: 20px; padding: 8px 14px; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; }
 #hint.gone { opacity: 0; }
 #hint kbd:nth-of-type(n + 5) { margin-left: 14px; }
+.duo #hint p { top: 74px; bottom: auto; left: 16px; } .duo #hint p + p { left: auto; right: 80px; }
+.duo #menu { gap: 16px; }
+#result:focus-visible { outline: none; }
 
 dialog { width: min(1160px, calc(100vw - 48px)); max-height: calc(100vh - 32px); padding: 8px 8px 16px; overflow: auto; color: var(--ink); background: var(--sky); border: 3px solid var(--ink); border-radius: 20px; box-shadow: 0 6px 0 var(--ink); }
 dialog::backdrop { background: rgb(43 42 51 / .45); }
@@ -136,7 +152,9 @@ input[role=switch]::before { content: "Tắt"; position: absolute; right: calc(1
 input[role=switch]:checked::before { content: "Bật"; }
 input[role=switch]:checked { background: var(--teal); }
 input[role=switch]:checked::after { translate: 32px 0; }
-.keys div { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.who-keys b { padding: 2px 14px 0; font: 800 17px/1.5 var(--display); color: #fff; background: var(--you); border-radius: 999px; } .who-keys b + b { background: var(--two); }
+#keys dt { flex: none; }
+#keys div { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
 .how-skill { display: flex; gap: 12px; margin-top: 14px; }
 .how-skill .dot { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: #fff; background: var(--red); border: 3px solid var(--ink); border-radius: 50%; }
 .how-skill .dot.basic { color: var(--ink); background: var(--paper-2); font: 800 18px/1 var(--display); }
