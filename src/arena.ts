@@ -54,6 +54,12 @@ export function isSafe(a: Arena, x: number, z: number, char?: CharId): boolean {
   return !a.on.some(h => h.tiles.includes(tile) && (h.warn > 0 || h.kind === 'wall'))
 }
 
+/** Đáp xuống đây thì rơi hoặc sắp rơi: hố, ô sắp sập, ô nứt sẽ vỡ. Ngoài mép và tường thì không tính. */
+export function isTrap(a: Arena, x: number, z: number, char: CharId): boolean {
+  const tile = indexOf(a, x, z)
+  return onGrid(a, x, z) && !isSafe(a, x, z, char) && !a.on.some(h => h.kind === 'wall' && h.tiles.includes(tile))
+}
+
 /** Các ô đang có tường. */
 export const wallsOf = (a: Arena): number[] => a.on.flatMap(h => (h.kind === 'wall' && h.warn <= 0 ? h.tiles : []))
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocked, cloudOf, createArena, hidden, isSafe, rng, tileAt, wallsOf, windOf } from './arena.ts'
+import { blocked, cloudOf, createArena, hidden, isSafe, isTrap, rng, tileAt, wallsOf, windOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { CHARACTERS, CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type Mode } from './data.ts'
 import { createMatch, DT, IDLE, step, type Input, type State } from './sim.ts'
@@ -218,4 +218,13 @@ test('phút cuối Deathmatch: có lúc hai biến cố chồng nhau, không bao
     }
   }
   assert.ok(double > 60)
+})
+
+test('báo nguy khi sắp đáp vào hố, ô sắp rơi và ô nứt sẽ vỡ; không báo với tường hay ngoài mép', () => {
+  const a = createArena('duel'); a.tiles = a.tiles.map((row, z) => (z === 1 ? '.n' + row.slice(2) : row))
+  a.holes = [{ tile: 2 * 17 + 3, left: 5 }]
+  a.on = [{ kind: 'quake', warn: 1, left: 2, dx: 1, dz: 0, tiles: [4 * 17 + 4] }, { kind: 'wall', warn: 1, left: 9, dx: 1, dz: 0, tiles: [5 * 17 + 5] }]
+  assert.ok(isTrap(a, 3.5, 2.5, 'bong')); assert.ok(isTrap(a, 4.5, 4.5, 'bong'))
+  assert.ok(isTrap(a, 1.5, 1.5, 'ta')); assert.ok(!isTrap(a, 1.5, 1.5, 'bong'))
+  assert.ok(!isTrap(a, 5.5, 5.5, 'ta')); assert.ok(!isTrap(a, -1, 3, 'ta')); assert.ok(!isTrap(a, 8.5, 4.5, 'ta'))
 })
