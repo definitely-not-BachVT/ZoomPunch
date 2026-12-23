@@ -21,7 +21,7 @@ export const assetUrl = (name: string): string => urls[`./assets/${name}.svg`]!
 
 type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: THREE.Mesh) => void }
 type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
-type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string }
+type Actor = { mesh: Sprite; arm: Sprite; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number] }
 
 const overlay = { depthTest: false, depthWrite: false, transparent: true } as const
 /**
@@ -34,8 +34,8 @@ const FEEL: Record<CharId, { squash: number; stretch: number; time: number; sway
   ta: { squash: 0.03, stretch: 0, time: 0.1, sway: 0, jolt: 0.22 },
 }
 
-/** Dáng một lúc của hoạt cảnh. tilt: ngả về hướng nhìn (radian); aim: chĩa vũ khí lên thêm; mid, reach, lift: chỗ cầm, theo đơn vị hình; turn: vũ khí quét ngang quanh người, góc trên mặt sàn. */
-type Pose = { body: string; arm?: string; tilt?: number; sx?: number; sy?: number; grow?: number; aim?: number; mid?: number; reach?: number; lift?: number; turn?: number }
+/** Dáng một lúc của hoạt cảnh. tilt: ngả về hướng nhìn (radian); aim: chĩa vũ khí lên thêm; mid, reach, lift: chỗ cầm, theo đơn vị hình; turn: vũ khí quét ngang quanh người, góc trên mặt sàn; swing: vũ khí vung từ trước (0) qua đầu ra sau (π). */
+type Pose = { body: string; arm?: string; tilt?: number; sx?: number; sy?: number; grow?: number; aim?: number; mid?: number; reach?: number; lift?: number; turn?: number; swing?: number }
 
 const CANNON = { arm: 'cannon', mid: 30, reach: 24, lift: 52, grow: 0.9 }
 /**
@@ -58,6 +58,15 @@ function bongPose(slot: Slot, phase: 'windup' | 'active' | 'after', k: number, t
   const full = 1.06 + 0.1 * t // phồng dần
   const wobble = t > 3 ? 0.03 * Math.sin(t * 40) : 0
   return { body: t > 3 ? 'dizzy' : 'suck', sx: full + wobble, sy: full * 0.96 - wobble }
+}
+
+/** Hoạt cảnh Sumo kéo dài chừng này giây tính từ lúc tóm. */
+const TOSS = 0.5
+/** Hoạt cảnh Sumo của Tạ: dang tay hạ thấp người, ôm, rồi ngửa người quăng qua đầu. t: số giây đã ra đòn. */
+function sumoPose(phase: 'windup' | 'active' | 'after', k: number, t: number): Pose {
+  if (phase === 'windup') return { body: 'bare', arm: 'hug', sx: 1 + 0.12 * k, sy: 1 - 0.16 * k, tilt: 0.12 * k, swing: 0.35 * (1 - k), reach: 10 * k }
+  const q = Math.min(1, t / 0.3)
+  return { body: 'bare', arm: 'hug', sx: 1 - 0.06 * q, sy: 1 + 0.08 * q, tilt: 0.12 - 0.5 * q, swing: 2.7 * q, reach: 10 }
 }
 
 /** Xoay búa từ chừng này giây thì Tạ bắt đầu chóng mặt. */
@@ -83,7 +92,7 @@ const GIANT = 2.2
 const POSES: Record<CharId, { mid: number; moves: [body: string, arm: string | null][] }> = {
   bong: { mid: 46, moves: [['idle', 'puff'], ['aim', 'cannon'], ['happy', 'trail'], ['suck', null]] },
   loxo: { mid: 68, moves: [['butt', 'lines'], ['idle', 'glove'], ['tall', null], ['tall', 'lines']] },
-  ta: { mid: 48, moves: [['noball', 'ball'], ['charge', 'lines'], ['nohammer', 'hammer'], ['bare', 'hammer']] },
+  ta: { mid: 48, moves: [['noball', 'ball'], ['charge', 'lines'], ['bare', 'hug'], ['bare', 'hammer']] },
 }
 
 /** Góc vẽ gần nhất: 0 mặt trước (nhìn xuống), 2 nhìn ngang, 4 sau lưng. Hướng trái thì lật gương. */
@@ -233,7 +242,7 @@ export class View {
     const arm = sprite(this.armPlane)
     const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32)
     this.scene.add(mesh, arm, shadow)
-    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e' }
+    return { mesh, arm, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0] }
   }
 
   /** Bắt đầu trận mới với chừng này người. */
@@ -290,13 +299,17 @@ export class View {
       const skill = skillOf(f, e.slot)
       a.pose = e.slot
       a.dir = [e.dx, e.dz]
-      a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
+      a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, skill.kind === 'throw' ? TOSS : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
       if (skill.recoil) { this.airRings(e, f.y, skill.range); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
       if (e.length) this.crash(e, e.length)
-      if (skill.kind === 'landing' || skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
+      if (skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
       this.burst(f, e.timed)
+      if (skillOf(s.f[e.by]!, e.slot).kind === 'throw') {
+        a.toss = a.tossLeft = landIn(f)
+        a.from = [a.mesh.position.x - f.x, a.mesh.position.z - f.z]
+      }
       a.trailColor = e.slot === 3 ? '#cf3527' : '#f5b82e'
       if (e.slot === 3) this.shake = 1
     }
@@ -370,27 +383,36 @@ export class View {
   /** Giảm chuyển động: ai cũng chỉ lõm nhẹ. */
   private depth(dent: number): number { return this.reduced ? 0.05 : dent }
 
-  private drawActor(f: Fighter, a: Actor, p: { x: number; y: number; z: number }, i: number, dt: number, slam: Slam | undefined): void {
+  private drawActor(f: Fighter, a: Actor, at: { x: number; y: number; z: number }, i: number, dt: number, slam: Slam | undefined): void {
     a.poseLeft = Math.max(0, a.poseLeft - dt)
+    a.tossLeft = f.falling ? 0 : Math.max(0, a.tossLeft - dt)
+    let p = at
+    if (a.tossLeft) { // luật nhấc ngay và ném thấp; hình thì kéo từ chỗ bị tóm lên, vòng hẳn qua đầu Tạ
+      if (Math.hypot(at.x - f.x, at.z - f.z) > 0.4) p = f // đừng nội suy qua lúc bị nhấc
+      const k = 1 - a.tossLeft / a.toss
+      const left = Math.max(0, 1 - k * 2.5)
+      p = { x: p.x + a.from[0] * left, y: p.y + 1.3 * Math.sin(Math.PI * k), z: p.z + a.from[1] * left }
+    }
     a.since += dt
     const c = CHARACTERS[f.char]
     const feel = FEEL[f.char]
     const low = f.rest > 0 ? sink(a.since / c.dwell) : 0
     const up = Math.max(0, 1 - (a.since - c.dwell) / feel.time)
     const act = f.act
-    const active = act?.phase === 'active' && skillOf(f, act.slot).kind !== 'landing'
+    const active = act?.phase === 'active'
     // Lúc diễn: rút vũ khí ra trước, to dần và rung, rồi mới ra đòn
     const windup = act?.phase === 'windup'
     const k = windup ? Math.min(1, act.t / skillOf(f, act.slot).windup) : 0
     const drawn = windup && !['lines', null].includes(POSES[f.char].moves[act.slot]![1])
     const slot = active || drawn ? act!.slot : a.poseLeft > 0 && !windup ? a.pose : null
     const calling = !act && !f.stun && !f.falling && slam ? slam : null // vừa thả phím, búa khổng lồ đang đổ
-    // Bông có hoạt cảnh riêng cho K, L, I, Tạ có cho I; các chiêu khác dùng dáng chung
+    // Bông có hoạt cảnh riêng cho K, L, I, Tạ có cho L và I; các chiêu khác dùng dáng chung
     const shown = windup ? act.slot : slot
     const [dx, dz] = act ? [act.dx, act.dz] : calling ? [calling.dx, calling.dz] : slot !== null ? a.dir : [f.fx, f.fz]
     const phase = windup ? 'windup' : active ? 'active' : 'after'
     const t = active ? act!.t : 0
     const show: Pose | null = f.char === 'bong' && shown ? bongPose(shown, phase, k, t)
+      : f.char === 'ta' && shown === 2 ? sumoPose(phase, k, TOSS - a.poseLeft)
       : f.char === 'ta' && (shown === 3 || calling) ? taPose(phase, k, t, Math.atan2(dz, dx), calling && 1 - calling.left / skillOf(f, 3).drop!, this.reduced) : null
     const [body, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.stun || f.falling ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
     const view = viewOf(dx, dz)
@@ -407,7 +429,7 @@ export class View {
     if (show?.tilt) a.mesh.rotateZ(-show.tilt * (show.turn === undefined ? dx : 1) * (this.reduced ? 0.4 : 1))
     if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * flip)
     // Rơi phía sau hoặc hai bên thì bị sàn che
-    a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1
+    a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1 + (a.tossLeft ? 3 : 0)
     a.mesh.visible = p.y > -14
     a.arm.visible = arm !== null && a.mesh.visible
     if (arm) {
@@ -415,10 +437,11 @@ export class View {
       // Hướng trên màn hình: sàn nghiêng nên chiều sâu ngắn lại. Siêu nảy giáng thẳng xuống.
       const down = f.char === 'loxo' && slot === 3
       const turn = show?.turn
-      const sx = down ? 0 : turn === undefined ? dx : Math.cos(turn)
-      const sy = down ? -1 : -(turn === undefined ? dz : Math.sin(turn)) * Math.sin(PITCH)
-      const behind = turn === undefined ? view > 2 : Math.sin(turn) < 0
-      const lift = turn === undefined && view > 2 ? sy * (show?.lift ?? { bong: 30, loxo: 0, ta: 40 }[f.char]) : 0 // đánh lên thì vũ khí phải ló ra khỏi thân
+      const swing = show?.swing ?? 0
+      const sx = down ? 0 : turn === undefined ? dx * Math.cos(swing) : Math.cos(turn)
+      const sy = down ? -1 : Math.sin(swing) - Math.cos(swing) * (turn === undefined ? dz : Math.sin(turn)) * Math.sin(PITCH)
+      const behind = turn === undefined ? (swing > Math.PI / 2 ? dz > 0 : view > 2) : Math.sin(turn) < 0
+      const lift = turn === undefined && !show?.swing && view > 2 ? sy * (show?.lift ?? { bong: 30, loxo: 0, ta: 40 }[f.char]) : 0 // đánh lên thì vũ khí phải ló ra khỏi thân
       a.arm.quaternion.copy(this.camera.quaternion)
       a.arm.position.copy(a.mesh.position)
       a.arm.translateY((((show?.mid ?? POSES[f.char].mid) + lift) / ART.tile) * (1 - q))
@@ -472,7 +495,7 @@ export class View {
       if (!act) return
       const skill = skillOf(f, act.slot)
       const channel = isChanneling(f)
-      const waiting = skill.kind === 'landing' || skill.kind === 'leap' // đã xong phần diễn nhưng chưa nện xuống
+      const waiting = skill.kind === 'leap' // đã xong phần diễn nhưng chưa nện xuống
       if (act.phase === 'active' && !channel && !waiting) return
       const color = i === 0 ? '#2f8fe0' : '#cf3527'
       const k = act.phase === 'windup' ? Math.min(1, act.t / skill.windup) : 1
@@ -495,11 +518,16 @@ export class View {
         else put(strip(long * k, 0), color, 5.1, 0.4, 1)
         return
       }
-      const [from, angle] = skill.kind === 'melee' ? [-Math.PI / 3, (Math.PI * 2) / 3] : [0, Math.PI * 2]
+      const [from, angle] = skill.kind === 'melee' || skill.kind === 'throw' ? [-Math.PI / 3, (Math.PI * 2) / 3] : [0, Math.PI * 2]
       const area = (r: number) => new THREE.CircleGeometry(r, 40, from, angle).rotateX(-Math.PI / 2)
       const r = skill.range
       put(area(r + 0.07), '#ffffff', 4.8, 0.7, 1)
       put(area(r), color, 5, 0.3, 1)
+      if (skill.kind === 'throw') { // mũi tên chỉ ra sau lưng, nơi đối thủ sẽ bay tới
+        const arrow = (grow: number) => new THREE.ShapeGeometry(new THREE.Shape([[-0.6, 0.16], [-1.5, 0.16], [-1.5, 0.42], [-2.2, 0], [-1.5, -0.42], [-1.5, -0.16], [-0.6, -0.16]].map(([x, z]) => new THREE.Vector2(-1.35 + (x! + 1.35) * (1 + grow), z! * (1 + grow * 2.5))))).rotateX(-Math.PI / 2)
+        put(arrow(0.12), '#ffffff', 4.8, 0.9, 1)
+        put(arrow(0), color, 5.1, 0.85, 1)
+      }
       if (skill.kind === 'channel') this.vortex(at[i]!, r, channel ? 1 + act.t * 0.35 : k)
       if (!channel) { put(area(r), color, 5.1, 0.4, k); return }
       const pull = 1 - ((s.t * 1.4) % 1)

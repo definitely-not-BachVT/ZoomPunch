@@ -366,6 +366,33 @@ test('Búa Xoay: trúng kỹ năng thì phải bổ ngay với lực đang có, 
   }
 })
 
+test('Sumo: tóm người trước mặt quăng qua đầu ra sau lưng, theo mọi hướng', () => {
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [Math.SQRT1_2, -Math.SQRT1_2]] as const) for (const to of IDS) {
+    const s = createState('ta', to)
+    Object.assign(s.f[0], { x: 8.5, z: 4.5, fx: x, fz: z, cds: [0, 0, 0, 0] })
+    Object.assign(s.f[1], { x: 8.5 + x, z: 4.5 + z })
+    step(s, [press(2), IDLE])
+    for (let n = 0; n < 300 && (n < 30 || s.f[1].launched); n++) step(s, [IDLE, IDLE])
+    assert.ok(!s.f[1].falling, 'giữa sàn thì trụ lại')
+    const behind = -((s.f[1].x - s.f[0].x) * x + (s.f[1].z - s.f[0].z) * z)
+    assert.ok(behind > 0.5, `${to} ${x},${z}: sau lưng ${behind.toFixed(2)} ô`)
+  }
+})
+
+test('Sumo: chỉ quăng một người gần nhất; người đứng sau lưng hoặc ngoài tầm thì không sao', () => {
+  assert.deepEqual(victims(crowd('ta', [1.3, 0], [0.9, 0.2], [-1, 0]), 2, 1), [2])
+  assert.deepEqual(victims(crowd('ta', [-1, 0], [1.8, 0]), 2, 1), [])
+})
+
+test('Sumo: Tạ đứng sát mép, quay lưng ra ngoài thì quăng được đối thủ rơi', () => {
+  for (const to of IDS) {
+    const s = duel('ta', to)
+    s.f[0].x = 0.7; s.f[1].x = 1.7
+    step(s, [press(2), IDLE]); run(s, 4)
+    assert.equal(s.winner, 0, to)
+  }
+})
+
 test('máy cầm Tạ: xoay búa rồi thả trúng nhiều hơn trượt; máy khác biết bước ngang né', () => {
   const rate = (dodge: boolean) => {
     let hit = 0, all = 0
