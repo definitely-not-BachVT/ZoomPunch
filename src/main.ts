@@ -1,23 +1,23 @@
 import { setVolume, sound, unlock } from './audio.ts'
 import { createBot, rng } from './bot.ts'
-import { CHARACTERS, type CharId, type Slot } from './data.ts'
+import { CHARACTERS, MODES, type CharId, type Mode, type Slot } from './data.ts'
+import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
+import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
-import { assetUrl, View, ZOOM } from './render.ts'
-import { createState, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { View, ZOOM } from './render.ts'
+import { cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const IDS = Object.keys(CHARACTERS) as CharId[]
-const FACE: Record<CharId, string> = { bong: '#f9dc93', loxo: '#bfe3e6', ta: '#efb3a6' }
 const KEYS: Record<string, Slot> = { KeyJ: 0, KeyK: 1, KeyL: 2, KeyI: 3 }
 const LETTERS = ['J', 'K', 'L', 'I']
 const MOVES: Record<string, [number, number]> = { KeyW: [0, -1], KeyA: [-1, 0], KeyS: [0, 1], KeyD: [1, 0] }
 
 const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`
-const face = (id: CharId) => `<img class="face" alt="" src="${assetUrl(`${id}-face`)}" style="background: ${FACE[id]}">`
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId }
+const settings = { zoom: 1, focus: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, match: 'duel' as Mode }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -27,9 +27,10 @@ try {
 } catch { /* bộ nhớ bị chặn hoặc hỏng: dùng mặc định */ }
 settings.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, settings.zoom))
 if (!IDS.includes(settings.char)) settings.char = 'loxo'
+if (!Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
 
 function applySettings(): void {
-  view.zoom = mode === 'menu' ? 1 : settings.zoom
+  view.zoom = mode === 'menu' ? (match ? 0.85 : 1) : settings.zoom
   view.focusOn = settings.focus
   view.reduced = settings.reduced
   document.body.classList.toggle('reduced', settings.reduced)
@@ -47,10 +48,11 @@ let mode: 'menu' | 'play' | 'over' = 'menu'
 let paused = false
 let state: State
 let before: State
-let bots: [ReturnType<typeof createBot> | null, ReturnType<typeof createBot>]
+let match: Match | null = null // chỉ có trong Deathmatch
+let bots: (ReturnType<typeof createBot> | null)[] // null: người chơi
 let clock = 0
 let overFor = 0
-let flightStart: ({ x: number; z: number } | null)[] = [null, null]
+let flightStart: ({ x: number; z: number } | null)[] = []
 const held = new Set<string>()
 let queued: Slot | null = null
 let jump = false
@@ -61,20 +63,26 @@ function start(next: 'menu' | 'play'): void {
   mode = next
   paused = false
   const rest = IDS.filter(id => id !== settings.char)
-  state = createState(settings.char, pick(rest))
+  const dm = settings.match === 'deathmatch'
+  // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
+  const foes = dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
+  state = createMatch(settings.match, [settings.char, ...foes])
+  match = dm ? createDeathmatch(state.f.length) : null
   before = structuredClone(state)
   const random = rng(Math.floor(Math.random() * 2 ** 31))
-  bots = [next === 'menu' ? createBot(0, random) : null, createBot(1, random)]
+  bots = state.f.map((_, i) => (i === 0 && next !== 'menu' ? null : createBot(i, random)))
   clock = 0
   overFor = 0
-  flightStart = [null, null]
+  flightStart = state.f.map(() => null)
   queued = null
   jump = false
   hold = false
-  view.reset()
+  view.reset(settings.match, state.f.length)
   view.shift = next === 'menu' ? 0.28 : 0
   $('pops').replaceChildren()
   tags = null
+  resetScreen()
+  document.body.classList.toggle('dm', match !== null)
   $('menu').hidden = next !== 'menu'
   $('hud').hidden = next !== 'play'
   if (next === 'play') buildHud()
@@ -91,23 +99,27 @@ function readInput(): Input {
   return input
 }
 
+/** Deathmatch: chỉ nghe tiếng của người ở gần, kẻo bốn người nảy cùng lúc thì ồn. */
+const near = (i: number) => !match || Math.hypot(state.f[i]!.x - state.f[0].x, state.f[i]!.z - state.f[0].z) < 7
+
 function onEvent(e: SimEvent): void {
   view.handle(e, state)
-  const f = state.f[e.who]
-  const audible = mode !== 'menu'
+  const f = state.f[e.who]!
+  const audible = mode !== 'menu' && near(e.who)
+  const mine = !match || e.who === 0 || (e.type === 'hit' && e.by === 0) // chữ bật ra chỉ cho việc của bạn
   if (e.type === 'land') {
     if (audible) sound.bounce[f.char]()
     const from = flightStart[e.who]
     if (from && !f.launched) {
       flightStart[e.who] = null
       const d = Math.round(Math.hypot(f.x - from.x, f.z - from.z))
-      if (d >= 2 && audible) pop(`Văng ${d} ô!`, f.x, 2, f.z)
+      if (d >= 2 && audible && mine) pop(`Văng ${d} ô!`, f.x, 2, f.z)
     }
   } else if (e.type === 'timed') {
     if (audible && e.who === 0) sound.timed()
   } else if (e.type === 'cast' && e.slot === 3 && audible) {
     sound.charge()
-    pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
+    if (mine) pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
   } else if (e.type === 'cast' && audible && skillOf(f, e.slot).recoil) sound.pull()
   else if (e.type === 'strike' && audible) {
     const { kind, recoil } = skillOf(f, e.slot)
@@ -115,39 +127,54 @@ function onEvent(e: SimEvent): void {
     else if (recoil) sound.cannon()
     else if (kind === 'dash') sound.dash()
     else if (kind === 'channel') sound.deflate()
+    else if (kind === 'spin') sound.crash()
     else if (e.slot === 3) sound.ult()
     else sound.skill()
   } else if (e.type === 'hit') {
     if (audible) sound.hit(e.speed)
-    if (e.combo > 1 && audible) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
+    if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
-  } else if (e.type === 'resist' && audible) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible) pop('Bung sớm!', f.x, 2.4, f.z)
+  } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop(f.char === 'ta' ? 'Bổ sớm!' : 'Bung sớm!', f.x, 2.4, f.z)
   else if (e.type === 'fall' && audible) sound.fall()
+}
+
+function score(m: Match): void {
+  advance(m, state)
+  for (const n of m.news) flightStart[n.victim] = null
+  for (const i of m.spawned) {
+    before.f[i] = structuredClone(state.f[i]!) // không vẽ quãng đường từ chỗ rơi tới chỗ hồi sinh
+    view.spawn(i)
+    if (i === 0 && mode === 'play') sound.respawn()
+  }
+  if (mode === 'play' && m.news.length) showNews(m.news)
 }
 
 function tick(): void {
   before = structuredClone(state)
-  const a = bots[0] ? bots[0](state) : mode === 'play' ? readInput() : IDLE
-  step(state, [a, mode === 'over' ? IDLE : bots[1](state)])
+  step(state, bots.map(bot => (mode === 'over' ? IDLE : bot ? bot(state) : readInput())))
   state.events.forEach(onEvent)
-  if (mode === 'menu') { if (state.winner !== null && (overFor += DT) > 1.6) start('menu'); return }
-  for (const f of state.f) if (isChanneling(f)) { // tiếng hút gió, dồn dập dần
-    const full = f.act!.t / skillOf(f, 3).active
-    if (Math.floor(f.act!.t * 5) !== Math.floor((f.act!.t - DT) * 5)) sound.suck(full)
+  if (match) score(match)
+  if (mode === 'menu') { if ((state.winner !== null || match?.over) && (overFor += DT) > 1.6) start('menu'); return }
+  for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió hoặc tiếng búa vù vù, dồn dập dần
+    const { t } = f.act!
+    const full = t / skillOf(f, 3).active
+    const beat = (at: number) => Math.floor(f.char === 'ta' ? 1.6 * at + 0.7 * at * at : at * 5)
+    if (beat(t) !== beat(t - DT)) (f.char === 'ta' ? sound.whoosh : sound.suck)(full)
   }
-  if (mode === 'play' && !view.focusing) {
+  for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
+  if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
-    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who].launched)) {
-      // Cả hai cùng sắp rơi thì ưu tiên người chơi
-      const who = willFall(state, 0) ? 0 : willFall(state, 1) ? 1 : null
-      if (who === null) continue
+    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who]!.launched)) {
+      // Nhiều người cùng sắp rơi thì ưu tiên người chơi, luôn đứng đầu danh sách
+      const who = state.f.findIndex((_, i) => willFall(state, i))
+      if (who < 0) continue
       view.focusFall(who)
-      pop('Sắp văng!', state.f[who].x, 2.6, state.f[who].z)
+      pop('Sắp văng!', state.f[who]!.x, 2.6, state.f[who]!.z)
       break
     }
   }
-  if (mode === 'play' && state.winner !== null) mode = 'over'
+  if (mode === 'play' && (state.winner !== null || match?.over)) mode = 'over'
   if (mode === 'over') {
     const was = overFor
     overFor += DT
@@ -156,6 +183,25 @@ function tick(): void {
 }
 
 function showResult(): void {
+  $('result').classList.toggle('wide', match !== null)
+  $('result-table').innerHTML = match ? rankingHtml(match, state.f.map(f => f.char)) : ''
+  if (match) showRanking(match)
+  else showWinner()
+  $<HTMLDialogElement>('result').showModal()
+}
+
+function showRanking(m: Match): void {
+  const order = ranking(m)
+  const place = order.indexOf(0)
+  const other = order[place ? 0 : 1]!
+  const gap = Math.abs(m.players[0]!.score - m.players[other]!.score)
+  $('result-title').textContent = `Bạn về ${['nhất', 'nhì', 'thứ ba', 'thứ tư'][place]}!`
+  $('result-text').textContent = `${place ? 'Kém' : 'Hơn'} ${PEOPLE[other]!.name} ${gap} điểm sau 3 phút${m.overtime ? ' và đấu thêm' : ''}.`
+  if (place === 0) sound.win()
+  else sound.lose()
+}
+
+function showWinner(): void {
   const { winner, f: [me, foe] } = state
   const [title, text] = winner === 'draw' ? ['Hòa!', 'Cả hai rơi cùng lúc.']
     : winner === 0 ? ['Bạn thắng!', `${CHARACTERS[foe.char].name} đã rơi khỏi sàn.`]
@@ -164,7 +210,6 @@ function showResult(): void {
   $('result-text').textContent = `${text} Trận dài ${Math.round(state.t)} giây.`
   if (winner === 0) sound.win()
   else sound.lose()
-  $<HTMLDialogElement>('result').showModal()
 }
 
 // ---------- chữ bật ra và nhãn trên đầu
@@ -181,20 +226,20 @@ function pop(text: string, x: number, y: number, z: number): void {
 
 let tags: HTMLElement[] | null = null
 function updateTags(): void {
-  const show = mode !== 'menu' && settings.zoom <= 0.7
+  const show = mode !== 'menu' && (match !== null || settings.zoom <= 0.7)
   if (!show) { tags?.forEach(t => t.remove()); tags = null; return }
-  tags ??= ['Bạn', 'Máy'].map((t, i) => {
+  tags ??= (match ? PEOPLE.map((p, i) => sign(i, 14) + p.name) : ['Bạn', 'Máy']).map((t, i) => {
     const el = document.createElement('div')
-    el.className = i ? 'tag foe' : 'tag'
-    el.textContent = t
+    el.className = i && !match ? 'tag foe' : 'tag'
+    el.innerHTML = t
     $('pops').append(el)
     return el
   })
-  const at = state.f.map(f => view.project(f.x, f.y + 1.6, f.z))
+  const at = state.f.map(f => view.project(f.x, f.y + (match ? 1.95 : 1.6), f.z))
   // Hai nhãn sát nhau thì tách ra hai bên
-  const near = Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
+  const close = !match && Math.abs(at[0]!.x - at[1]!.x) < 60 && Math.abs(at[0]!.y - at[1]!.y) < 30
   tags.forEach((el, i) => {
-    const push = near ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
+    const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
     el.style.left = `${at[i]!.x + push}px`
     el.style.top = `${at[i]!.y}px`
     el.hidden = state.f[i]!.falling
@@ -231,10 +276,11 @@ function buildHud(): void {
 
 function updateHud(): void {
   if (mode === 'menu') return
+  if (match) updateScreen(match)
   skillViews.forEach((v, n) => {
     const slot = (n + 1) as Slot
     const cd = state.f[0].cds[slot]
-    v.veil.style.transform = `scaleY(${cd / skillOf(state.f[0], slot).cd})`
+    v.veil.style.transform = `scaleY(${cd / cooldownOf(state, state.f[0], slot)})`
     const shown = cd > 0 ? String(Math.ceil(cd)) : ''
     if (shown !== v.shown) v.left.textContent = v.shown = shown
   })
@@ -268,6 +314,7 @@ function showHow(): void {
   const c = CHARACTERS[settings.char]
   $('how-skills').innerHTML = `<h3>${c.name}</h3>` + c.skills.map((s, n) =>
     `<div class="how-skill"><span class="dot ${n === 0 ? 'basic' : n === 3 ? 'ult' : ''}">${n === 0 ? 'J' : icon(s.id, 26)}</span><div><b>${s.name} (${LETTERS[n]})</b><small>${s.desc}</small></div></div>`).join('')
+  $('how-points').innerHTML = pointsHtml()
   $<HTMLDialogElement>('how').showModal()
 }
 
@@ -281,6 +328,8 @@ function wire(): void {
     return `<label class="choice"><input class="hidden" type="radio" name="char" value="${id}"${id === settings.char ? ' checked' : ''}>${face(id)}<span><span class="name">${c.name}</span><small>${c.tagline}</small></span></label>`
   }).join(''))
   $('roster').addEventListener('change', e => { settings.char = (e.target as HTMLInputElement).value as CharId; start('menu') })
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name=match]')) input.checked = input.value === settings.match
+  $('modes').addEventListener('change', e => { settings.match = (e.target as HTMLInputElement).value as Mode; start('menu') })
   $('pause').innerHTML = icon('pause', 24)
   $('zoom-in').innerHTML = icon('plus', 24)
   $('zoom-out').innerHTML = icon('minus', 24)
@@ -344,7 +393,7 @@ try {
   view.resize(innerWidth, innerHeight)
   wire()
   start('menu')
-  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, view } })
+  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view } })
   requestAnimationFrame(t => { last = t; frame(t) })
 } catch (error) {
   console.error(error)

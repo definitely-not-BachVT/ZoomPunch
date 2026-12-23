@@ -13,23 +13,31 @@
 </head>
 <body>
 <div id="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<canvas id="stage" role="img" aria-label="Sàn đấu bạt nhún 17 nhân 9 ô"></canvas>
+<canvas id="stage" role="img" aria-label="Sàn đấu bạt nhún"></canvas>
 <div id="pops" aria-hidden="true"></div>
 
 <main id="menu">
   <h1 class="logo" aria-label="ProPunch"></h1>
-  <p>Nảy không ngừng. Canh đúng nhịp,<br>đẩy đối thủ văng khỏi sàn.</p>
+  <fieldset id="modes"><legend class="hidden">Chọn chế độ</legend>
+    <label class="choice"><input class="hidden" type="radio" name="match" value="duel"><span><span class="name">1 đấu 1</span><small>Đẩy máy khỏi sàn</small></span></label>
+    <label class="choice"><input class="hidden" type="radio" name="match" value="deathmatch"><span><span class="name">Deathmatch</span><small>4 người, 3 phút</small></span></label>
+  </fieldset>
   <fieldset id="roster"><legend class="hidden">Chọn nhân vật</legend></fieldset>
   <div class="row">
-    <button id="play" class="btn primary" type="button">Đấu với máy</button>
+    <button id="play" class="btn primary" type="button">Vào trận</button>
     <button id="open-how" class="btn" type="button">Cách chơi</button>
     <button id="open-settings" class="btn" type="button">Cài đặt</button>
   </div>
 </main>
 
 <section id="hud" aria-label="Trận đấu" hidden>
+  <div id="respawn" hidden><b></b><span></span></div>
   <div id="me" class="status"></div>
   <div id="foe" class="status right"></div>
+  <ol id="score" aria-label="Bảng điểm"></ol>
+  <div id="clock" role="timer" aria-label="Thời gian còn lại"></div>
+  <div id="feed" role="log" aria-label="Diễn biến" aria-live="off"></div>
+  <div id="shout" role="status"></div>
   <button id="pause" class="round" type="button" aria-label="Tạm dừng"></button>
   <div class="zoom">
     <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
@@ -60,7 +68,7 @@
         <div><dt><kbd>J</kbd></dt><dd>Đánh thường</dd></div>
         <div><dt><kbd>K</kbd></dt><dd>Kỹ năng cơ bản 1</dd></div>
         <div><dt><kbd>L</kbd></dt><dd>Kỹ năng cơ bản 2</dd></div>
-        <div><dt><kbd>I</kbd></dt><dd>Ult. Riêng Bông phải giữ phím, thả ra mới bung</dd></div>
+        <div><dt><kbd>I</kbd></dt><dd>Ult. Bông và Tạ phải giữ phím, thả ra mới tung chiêu</dd></div>
         <div><dt><kbd>Cuộn chuột</kbd></dt><dd>Nhìn gần hoặc xa</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Tạm dừng</dd></div>
       </dl>
@@ -79,15 +87,16 @@
       <ul>
         <li>Nhân vật tự nảy. Bạn chỉ lái hướng bay, ô vàng là chỗ sắp đáp.</li>
         <li>Bấm phím cách đúng lúc chạm sàn để nảy cao, bay nhanh, và chiêu tung ra trong cú nảy đó đẩy mạnh hơn. Mỗi cú nảy chỉ được bấm một lần.</li>
-        <li>Đáp ra ngoài sàn là thua. Hãy đẩy đối thủ ra trước.</li>
+        <li>Đáp ra ngoài sàn là thua. Trong Deathmatch thì hồi sinh sau 2 giây.</li>
         <li>Mỗi lần gõ phím là một đòn. Nhân vật diễn xong mới ra đòn, lúc đó vẫn xoay hướng được.</li>
         <li>Combo: đánh thường làm đối thủ đi chậm lại. Trúng thêm kỹ năng khi họ còn đang văng thì đẩy mạnh hơn.</li>
         <li>Trúng kỹ năng chỉ choáng chốc lát. Còn đang văng vẫn lái ngược lại, nhún hoặc lướt vào sàn để tự cứu.</li>
         <li>Ô băng trơn nên văng xa hơn, ô cao su bám nên dừng sớm.</li>
-        <li>Ult phải chờ 20 giây đầu trận. Vùng đỏ trên sàn là chỗ máy sắp đánh, vùng xanh dương là của bạn.</li>
+        <li>Ult phải chờ 20 giây đầu trận, Deathmatch chờ 12 giây. Vùng đỏ trên sàn là chỗ máy sắp đánh, vùng xanh dương là của bạn.</li>
       </ul>
     </div>
     <div class="card" id="how-skills"></div>
+    <div class="card" id="how-points"></div>
   </div>
   <div class="row"><button id="close-how" class="btn primary" type="button">Đã hiểu</button></div>
 </dialog>
@@ -95,6 +104,7 @@
 <dialog id="result" aria-labelledby="result-title">
   <h2 id="result-title"></h2>
   <p id="result-text"></p>
+  <div id="result-table"></div>
   <div class="row">
     <button id="again" class="btn primary" type="button">Đấu lại</button>
     <button id="home" class="btn" type="button">Về màn hình chính</button>

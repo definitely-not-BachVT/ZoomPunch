@@ -7,9 +7,9 @@ export type Interrupt = 'none' | 'force' | 'cancel'
 
 /**
  * melee: vùng hình quạt trước mặt. line: đường thẳng. dash: lao tới, chạm ai thì trúng.
- * landing: nện ở cú đáp kế tiếp. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. wave: sóng chạy tới mép.
+ * landing: nện ở cú đáp kế tiếp. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
  */
-export type Kind = 'melee' | 'line' | 'dash' | 'landing' | 'leap' | 'channel' | 'wave'
+export type Kind = 'melee' | 'line' | 'dash' | 'landing' | 'leap' | 'channel' | 'spin'
 
 export type Skill = {
   id: string
@@ -26,13 +26,17 @@ export type Skill = {
   /** Góc hất lên, độ. */
   angle: number
   range: number
-  /** Nửa bề rộng (line, dash, wave). */
+  /** Nửa bề rộng (line, dash, spin). */
   half?: number
-  /** Riêng sóng: ai ở cao hơn chừng này thì né được. Mọi chiêu khác không xét độ cao. */
-  duck?: number
+  /** Riêng spin: dải bổ dài chừng này nếu thả ngay, xoay đủ lâu thì dài bằng range. */
+  short?: number
+  /** Riêng spin: từ lúc thả phím tới lúc búa chạm sàn, giây. Hướng đã khóa. */
+  drop?: number
+  /** Riêng spin: búa quét quanh người, mỗi vòng trúng mỗi người một lần, tính như đánh thường. */
+  sweep?: { range: number; power: number; every: number }
   /** Hất sang bên thay vì tới trước. */
   sideways?: boolean
-  /** Tốc độ hút ở rìa (channel) hoặc tốc độ sóng (wave), ô/giây. */
+  /** Tốc độ hút ở rìa (channel), ô/giây. */
   speed?: number
   /** Tốc độ hút ở tâm (channel). */
   core?: number
@@ -40,7 +44,7 @@ export type Skill = {
   rim?: number
   /** Bị giật lùi chừng này ô khi ra đòn. */
   recoil?: number
-  /** Lực khi bung, theo phần đã vận 0–1: thả phím sớm hay bị ép bung đều tính như nhau. Riêng từng chiêu. */
+  /** Lực khi bung hoặc bổ, theo phần đã vận 0–1: thả phím sớm hay bị ép tung đều tính như nhau. Riêng từng chiêu. */
   early?: (done: number) => number
   self?: 'unstoppable' | 'heavy'
   /** Miễn đẩy bao nhiêu giây đầu; không có thì suốt lúc ra chiêu. */
@@ -72,12 +76,12 @@ const ULT_CD = 20
 export const CHARACTERS: Record<CharId, Character> = {
   bong: {
     id: 'bong', name: 'Bông', tagline: 'Nhẹ, nảy cao, dễ văng xa',
-    m: 0.8, h: 1.6, g: 16, mu: 0.65, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
+    m: 0.92, h: 1.6, g: 16, mu: 0.65, speed: 2.6, dwell: 0.04, dent: 0.08, dust: 1,
     skills: [
       { id: 'phuibong', name: 'Phủi bông', desc: 'Thò tay bông ra phủi.', kind: 'melee', interrupt: 'none', cd: 1 / 0.9, windup: 0.15, active: HIT, power: 0.4, angle: 0, range: 1.3 },
-      { id: 'daibac', name: 'Đại bác không khí', desc: 'Lôi khẩu đại bác to hơn cả người ra rồi khai hỏa: cột khí thẳng 5 ô. Bông bị giật lùi nửa ô.', kind: 'line', interrupt: 'force', cd: 4, windup: 0.45, active: 0.15, power: 4.3, angle: 10, range: 5, half: 0.9, recoil: 0.5 },
-      { id: 'luotmay', name: 'Lướt không khí', desc: 'Bẹp người lấy đà rồi trượt 3,5 ô, hất người trên đường lướt sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.35, power: 3.5, angle: 20, range: 3.5, half: 0.75, sideways: true },
-      { id: 'matbao', name: 'Mắt Bão', desc: 'Giữ phím để hút đối thủ trong 4 ô, thả ra là bung. Giữ càng lâu (tối đa 5 giây) và đối thủ càng gần thì đẩy càng mạnh. Chỉ 2 giây đầu là không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 18.9, windup: 0.8, active: 5, angle: 15, range: 4, rim: 0.3, speed: 1.5, core: 4.5, self: 'unstoppable', immune: 2, early: done => 0.25 + 0.75 * done },
+      { id: 'daibac', name: 'Đại bác không khí', desc: 'Lôi khẩu đại bác to hơn cả người ra rồi khai hỏa: cột khí thẳng 5 ô. Bông bị giật lùi nửa ô.', kind: 'line', interrupt: 'force', cd: 4, windup: 0.45, active: 0.15, power: 4, angle: 10, range: 5, half: 0.9, recoil: 0.5 },
+      { id: 'luotmay', name: 'Lướt không khí', desc: 'Bẹp người lấy đà rồi trượt 3,5 ô, hất người trên đường lướt sang bên.', kind: 'dash', interrupt: 'force', cd: 4, windup: 0.2, active: 0.35, power: 4, angle: 20, range: 3.5, half: 0.75, sideways: true },
+      { id: 'matbao', name: 'Mắt Bão', desc: 'Giữ phím để hút đối thủ trong 4 ô, thả ra là bung. Giữ càng lâu (tối đa 5 giây) và đối thủ càng gần thì đẩy càng mạnh. Chỉ 2 giây đầu là không ai ngăn được.', kind: 'channel', interrupt: 'force', cd: ULT_CD, power: 6.5, windup: 0.8, active: 5, angle: 15, range: 4, rim: 0.3, speed: 1.5, core: 4.5, self: 'unstoppable', immune: 2, early: done => 0.25 + 0.75 * done },
     ],
   },
   loxo: {
@@ -85,19 +89,19 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dwell: 0.07, dent: 0.12, dust: 2,
     skills: [
       { id: 'cungdau', name: 'Cụng đầu', desc: 'Gập lò xo rồi bật đầu tới.', kind: 'melee', interrupt: 'none', cd: 1 / 0.75, windup: 0.2, active: HIT, power: 0.5, angle: 0, range: 1.3 },
-      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.3, active: 0.12, power: 3.2, angle: 0, range: 2, half: 0.75 },
-      { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.25, active: 0.12, power: 3.5, angle: 45, range: 1.4, target: 'airborne' },
-      { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 14.9, windup: 0.5, active: 0.35, angle: 20, range: 2, self: 'unstoppable' },
+      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.3, active: 0.12, power: 4.6, angle: 0, range: 2, half: 0.75 },
+      { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.25, active: 0.12, power: 4.6, angle: 45, range: 1.4, target: 'airborne' },
+      { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 6.8, windup: 0.5, active: 0.35, angle: 20, range: 2, self: 'unstoppable' },
     ],
   },
   ta: {
     id: 'ta', name: 'Tạ', tagline: 'Nặng, nảy thấp, khó đẩy',
-    m: 1.5, h: 0.6, g: 26, mu: 0.65, speed: 1.6, dwell: 0.16, dent: 0.4, dust: 3,
+    m: 1.05, h: 0.6, g: 26, mu: 0.65, speed: 1.6, dwell: 0.16, dent: 0.4, dust: 3,
     skills: [
       { id: 'quaixich', name: 'Quai xích', desc: 'Vung quả tạ nhỏ bên hông.', kind: 'melee', interrupt: 'none', cd: 1 / 0.55, windup: 0.35, active: HIT, power: 0.6, angle: 0, range: 1.5 },
-      { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.4, angle: 0, range: 2, half: 0.75 },
-      { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 2.4, angle: 25, range: 1.7 },
-      { id: 'dongdat', name: 'Động đất', desc: 'Sóng rộng 3 ô chạy tới tận mép. Ai ở cao hơn 1 ô thì né được.', kind: 'wave', interrupt: 'force', cd: ULT_CD, power: 9.5, windup: 0.6, active: 0.1, angle: 15, range: 20, half: 1.5, duck: 1, speed: 9, self: 'heavy' },
+      { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.9, angle: 0, range: 2, half: 0.75 },
+      { id: 'damsan', name: 'Dậm sàn', desc: 'Cú đáp kế tiếp nện búa, đẩy lùi các ô sát bên.', kind: 'landing', interrupt: 'force', cd: 4, windup: 0.2, active: 0, power: 2.9, angle: 25, range: 1.7 },
+      { id: 'buaxoay', name: 'Búa Xoay', desc: 'Giữ phím để xoay búa, gạt người đứng sát ra. Thả ra là búa khổng lồ bổ xuống một dải rộng 3 ô. Xoay càng lâu (tối đa 3 giây) thì dải càng dài và đẩy càng mạnh. Bước ngang để né.', kind: 'spin', interrupt: 'force', cd: ULT_CD, power: 7.5, windup: 0.4, active: 3, angle: 15, range: 9, short: 4, half: 1.5, drop: 0.5, sweep: { range: 1.8, power: 0.7, every: 0.5 }, self: 'heavy', early: done => (5 + 2.5 * done) / 7.5 },
     ],
   },
 }
@@ -120,6 +124,8 @@ export const CHANNEL_SPEED = 0.7
 export const AIM_LOCK = 0.1
 /** Choáng: trúng kỹ năng hoặc Ult thì mất điều khiển chừng này giây. Hết choáng vẫn còn văng nhưng lái và ra chiêu được. */
 export const STUN = { skill: 0.35, ult: 0.6 }
+/** Đang văng thì chỉ còn lái được chừng này, để chiêu cơ bản vẫn đẩy được người lái ngược. */
+export const DRIFT = 0.5
 /** Trúng kỹ năng khi còn đang văng: mỗi đòn mạnh thêm step, cộng tối đa max lần. */
 export const COMBO = { step: 0.2, max: 2 }
 /** Trúng đánh thường thì đi chậm lại một lúc. */
@@ -141,5 +147,27 @@ export const ARENA = [
 ]
 export const COLS = ARENA[0]!.length
 export const ROWS = ARENA.length
-export const tileAt = (x: number, z: number): string | undefined => ARENA[Math.floor(z)]?.[Math.floor(x)]
+
+const BIG_ARENA = [
+  '.....................',
+  '.....................',
+  '..ii.............ii..',
+  '..i...............i..',
+  '.....r.........r.....',
+  '.....................',
+  '...r......i......r...',
+  '.....................',
+  '.....r.........r.....',
+  '..i...............i..',
+  '..ii.............ii..',
+  '.....................',
+  '.....................',
+]
+export type Mode = 'duel' | 'deathmatch'
+/** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. */
+export const MODES: Record<Mode, { tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1 },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6 },
+}
+export const tileAt = (x: number, z: number, mode: Mode = 'duel'): string | undefined => MODES[mode].tiles[Math.floor(z)]?.[Math.floor(x)]
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5 }
