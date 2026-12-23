@@ -128,7 +128,7 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #hint kbd:nth-of-type(n + 5) { margin-left: 14px; }
 .duo #hint p { top: 74px; bottom: auto; left: 16px; } .duo #hint p + p { left: auto; right: 80px; }
 .duo #menu { gap: 16px; }
-#result:focus-visible { outline: none; }
+#result:focus-visible, #how-title { outline: none; }
 
 dialog { width: min(1160px, calc(100vw - 48px)); max-height: calc(100vh - 32px); padding: 8px 8px 16px; overflow: auto; color: var(--ink); background: var(--sky); border: 3px solid var(--ink); border-radius: 20px; box-shadow: 0 6px 0 var(--ink); }
 dialog::backdrop { background: rgb(43 42 51 / .45); }
