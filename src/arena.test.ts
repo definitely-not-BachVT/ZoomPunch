@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createArena, isSafe, rng, tileAt, windOf } from './arena.ts'
+import { blocked, cloudOf, createArena, hidden, isSafe, rng, tileAt, wallsOf, windOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { CHARACTERS, CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type Mode } from './data.ts'
 import { createMatch, DT, IDLE, step, type Input, type State } from './sim.ts'
@@ -145,4 +145,77 @@ test('máy tự tránh hố và ô nứt: không ai đẩy thì hiếm khi tự 
     if (s.f[0].falling) fell++
   }
   assert.ok(fell <= 2, `rơi ${fell}/24`)
+})
+
+const wall = (...tiles: number[]) => ({ kind: 'wall' as const, warn: 0, left: 99, dx: 1, dz: 0, tiles })
+/** Người 0 ở (5, 4.5), người 1 ở (x, 4.5), một khối tường ở ô (6, 4). */
+function walled(a: CharId, b: CharId, x = 7.5): State {
+  const s = createMatch('duel', [a, b])
+  s.arena.on = [wall(4 * 17 + 6)]
+  Object.assign(s.f[0], { x: 5.3, z: 4.5, fx: 1, fz: 0, cds: [0, 0, 0, 0] }); Object.assign(s.f[1], { x, z: 4.5, cds: [0, 0, 0, 0] })
+  return s
+}
+
+test('tường: đi không qua được, đi vòng thì được', () => {
+  for (const id of IDS) {
+    const s = walled(id, 'bong', 14); run(s, 4, { ...IDLE, mx: 1 })
+    assert.ok(Math.abs(s.f[0].x - 5.7) < 1e-9, id)
+    const t = walled(id, 'bong', 14); t.f[0].z = 3.5; run(t, 2, { ...IDLE, mx: 1 }); assert.ok(t.f[0].x > 7, id)
+  }
+})
+
+test('tường: văng vào thì bật ngược lại với nửa tốc độ', () => {
+  const s = walled('bong', 'bong', 14); Object.assign(s.f[0], { x: 4, kx: 6, launched: true, y: 1, vy: 0 })
+  let bump = 0
+  for (let n = 0; n < 60 && !bump; n++) { step(s, [IDLE, IDLE]); for (const e of s.events) if (e.type === 'bump') bump = e.speed }
+  assert.ok(bump > 1); assert.ok(Math.abs(s.f[0].kx + bump * EVENTS.wall.bounce) < 1e-9)
+})
+
+test('tường chặn kỹ năng cơ bản, không chặn Ult; Ult phá tường', () => {
+  const hits = (id: CharId, slot: 0 | 1 | 2 | 3, on: boolean) => {
+    const s = walled(id, 'loxo', 7.4); if (!on) s.arena.on = []
+    let hit = false, smashed = false
+    for (let n = 0; n < 5 / DT; n++) { step(s, [{ mx: 0, mz: 0, press: n ? null : slot, hold: n < 70 }, IDLE]); for (const e of s.events) { hit ||= e.type === 'hit' && e.by === 0 && e.slot === slot; smashed ||= e.type === 'smash' } }
+    return { hit, smashed, left: wallsOf(s.arena).length }
+  }
+  assert.equal(hits('bong', 1, false).hit, true); assert.equal(hits('bong', 1, true).hit, false)
+  for (const id of IDS) assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
+})
+
+test('tường mọc: 2 đến 4 khối, tránh hai hàng ngoài cùng; ai đứng đúng chỗ thì bị đẩy ra ngoài', () => {
+  let seen = 0
+  for (let seed = 0; seed < 80 && seen < 25; seed++) for (const mode of BOTH) {
+    const s = createMatch(mode, ['bong', 'bong'], seed), { cols, rows } = s.arena
+    for (let n = 0; n < 20 / DT && !wallsOf(s.arena).length; n++) step(s, [IDLE, IDLE])
+    const walls = wallsOf(s.arena); if (!walls.length) continue
+    seen++; assert.ok(walls.length >= EVENTS.wall.min && walls.length <= EVENTS.wall.max)
+    for (const t of walls) { const x = t % cols, z = Math.floor(t / cols); assert.ok(x > 1 && x < cols - 2 && z > 1 && z < rows - 2) }
+  }
+  assert.ok(seen >= 20)
+  const s = walled('ta', 'ta'); s.f[0].x = 6.5; step(s, [IDLE, IDLE]); assert.ok(!blocked(s.arena, s.f[0].x, s.f[0].z, s.f[0].x, s.f[0].z + 1e-6))
+})
+
+test('mây bão: che khoảng một phần ba sàn, trôi qua rồi tan', () => {
+  for (const mode of BOTH) {
+    const s = createMatch(mode, ['bong', 'bong']); s.arena.on = [{ kind: 'storm', warn: 0, left: EVENTS.storm.time / 2, dx: 1, dz: 0, tiles: [] }]
+    let covered = 0
+    for (let x = 0.5; x < s.arena.cols; x++) for (let z = 0.5; z < s.arena.rows; z++) if (hidden(s.arena, x, z)) covered++
+    const part = covered / (s.arena.cols * s.arena.rows); assert.ok(part > 0.25 && part < 0.4, `${mode} ${part}`)
+    const from = cloudOf(s.arena)!.x; run(s, 1); assert.ok(cloudOf(s.arena)!.x > from); run(s, 3); assert.equal(cloudOf(s.arena), null)
+  }
+})
+
+test('phút cuối Deathmatch: có lúc hai biến cố chồng nhau, không bao giờ ba, không trùng loại, mây không che hố', () => {
+  let double = 0
+  for (let seed = 0; seed < 12; seed++) {
+    const s = createMatch('deathmatch', ['bong', 'bong'], seed); s.t = 118; s.arena.next = 1
+    for (let n = 0; n < 62 / DT; n++) {
+      step(s, [IDLE, IDLE])
+      const kinds = s.arena.on.map(h => h.kind)
+      assert.ok(kinds.length <= 2 && new Set(kinds).size === kinds.length)
+      if (kinds.includes('storm')) assert.ok(!kinds.includes('quake'))
+      if (kinds.length === 2) double++
+    }
+  }
+  assert.ok(double > 60)
 })

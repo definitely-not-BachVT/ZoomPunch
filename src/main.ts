@@ -1,5 +1,5 @@
 import { setVolume, sound, unlock } from './audio.ts'
-import { rng } from './arena.ts'
+import { hidden, rng } from './arena.ts'
 import { createBot } from './bot.ts'
 import { CHARACTERS, EVENTS, MODES, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
@@ -142,7 +142,9 @@ function onEvent(e: SimEvent): void {
   else if (e.type === 'break' && audible) {
     sound.shatter()
     if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)
-  } else if (e.type === 'fall' && audible) sound.fall()
+  } else if (e.type === 'bump' && audible) sound.bump()
+  else if (e.type === 'smash' && audible) sound.smash()
+  else if (e.type === 'fall' && audible) sound.fall()
 }
 
 function score(m: Match): void {
@@ -171,7 +173,10 @@ function tick(): void {
   for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
   for (const h of state.arena.on) {
     if (h.warn > WARN - 1.5 * DT) sound.alarm()
-    else if (h.warn <= 0 && Math.floor(h.left / 0.7) !== Math.floor((h.left - DT) / 0.7)) (h.kind === 'wind' ? sound.wind : sound.quake)()
+    else if (h.warn <= 0 && Math.floor(h.left / 0.7) !== Math.floor((h.left - DT) / 0.7)) {
+      if (h.kind === 'wall') { if (h.left > EVENTS.wall.time - 0.3) sound.rise() }
+      else ({ wind: sound.wind, quake: sound.quake, storm: sound.storm })[h.kind]()
+    }
   }
   if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
@@ -252,7 +257,7 @@ function updateTags(): void {
     const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
     el.style.left = `${at[i]!.x + push}px`
     el.style.top = `${at[i]!.y}px`
-    el.hidden = state.f[i]!.falling
+    el.hidden = state.f[i]!.falling || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
   })
 }
 

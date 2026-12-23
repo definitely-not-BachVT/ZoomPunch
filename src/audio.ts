@@ -88,6 +88,12 @@ export const sound = {
   /** Một nhịp đất rung; ô nứt vỡ. */
   quake: () => { noise(0.8, 1, 200); tone(58, 34, 0.75, 0.6) },
   shatter: () => { noise(0.3, 0.7, 1800); tone(300, 60, 0.3, 0.4, 'square') },
+  /** Văng vào tường; Ult phá tường; sấm rền trong mây. */
+  bump: () => { noise(0.12, 0.7, 700); tone(210, 90, 0.16, 0.4, 'square') },
+  smash: () => { noise(0.45, 1, 1300); tone(160, 40, 0.4, 0.5) },
+  storm: () => { noise(1, 0.45, 160); tone(70, 45, 0.9, 0.25) },
+  /** Khối tường trồi lên. */
+  rise: () => { noise(0.35, 0.6, 350); tone(70, 160, 0.3, 0.35, 'triangle') },
   win: () => [523, 659, 784, 1047].forEach((f, n) => tone(f, f, 0.28, 0.3, 'triangle', n * 0.12)),
   lose: () => [392, 330, 262].forEach((f, n) => tone(f, f, 0.32, 0.3, 'triangle', n * 0.16)),
 }

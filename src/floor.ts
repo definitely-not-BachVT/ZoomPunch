@@ -10,8 +10,8 @@ const EDGE = 0.1
 const LAYER = { depthTest: false, depthWrite: false, transparent: true } as const
 const DEPTH = 0.7
 const CELL = 512
-/** n1–n3: ô nứt nhẹ tới sắp vỡ; warn: sắp rơi vì động đất; hole: hố; pit: hố có hố khác ở phía sau. */
-const KINDS = ['.', 'i', 'r', 'target', 'n1', 'n2', 'n3', 'warn', 'hole', 'pit'] as const
+/** n1–n3: ô nứt nhẹ tới sắp vỡ; warn: sắp rơi vì động đất; mark: sắp mọc tường; hole: hố; pit: hố có hố khác ở phía sau. */
+const KINDS = ['.', 'i', 'r', 'target', 'n1', 'n2', 'n3', 'warn', 'mark', 'hole', 'pit'] as const
 /** Các mốc chia lưới của một ô; bạt nằm trong khoảng 0,135–0,865. */
 const CUTS = [0, 0.135, 0.26, 0.38, 0.5, 0.62, 0.74, 0.865, 1]
 const N = CUTS.length
@@ -46,7 +46,7 @@ const CRACKS = [[[0.5, 0.14, 0.42, 0.34, 0.58, 0.5, 0.44, 0.68, 0.52, 0.86]], [[
 function drawTiles(): CanvasRenderingContext2D {
   const g = canvas(CELL * KINDS.length, CELL)
   const plain = ['#fff8ea', '#d9cdb2']
-  const mats: Record<string, string[]> = { '.': plain, n1: plain, n2: plain, n3: plain, warn: ['#ee9a8c', '#b4483a'], i: ['#a9daf5', '#4f9fd2'], r: ['#ee9468', '#b9582f'], target: ['#f5b82e', '#b97c06'] }
+  const mats: Record<string, string[]> = { '.': plain, n1: plain, n2: plain, n3: plain, warn: ['#ee9a8c', '#b4483a'], mark: ['#ee9a8c', '#b4483a'], i: ['#a9daf5', '#4f9fd2'], r: ['#ee9468', '#b9582f'], target: ['#f5b82e', '#b97c06'] }
   KINDS.forEach((kind, n) => {
     g.setTransform(CELL, 0, 0, CELL, n * CELL, 0)
     if (kind === 'hole' || kind === 'pit') { // nhìn xuyên xuống dưới; vách sau là cạnh của ô phía sau
@@ -108,7 +108,7 @@ function drawTiles(): CanvasRenderingContext2D {
       for (const line of CRACKS.slice(0, level).flat()) for (let k = 0; k < line.length; k += 2) (k ? g.lineTo(line[k]!, line[k + 1]!) : g.moveTo(line[k]!, line[k + 1]!))
       g.stroke()
     }
-    if (kind === 'warn') {
+    if (kind === 'warn' || kind === 'mark') {
       g.strokeStyle = '#ffffff'
       g.lineWidth = 0.08
       g.setLineDash([0.16, 0.09])
@@ -209,7 +209,7 @@ export class Floor {
   sync(a: Arena): number[] {
     const odd = new Map<number, number>()
     for (const [tile, wear] of Object.entries(a.wear)) odd.set(Number(tile), KINDS.indexOf(wear < CRACK.full / 2 ? 'n2' : 'n3'))
-    for (const h of a.on) if (h.warn > 0) for (const tile of h.tiles) odd.set(tile, KINDS.indexOf('warn'))
+    for (const h of a.on) if (h.warn > 0) for (const tile of h.tiles) odd.set(tile, KINDS.indexOf(h.kind === 'quake' ? 'warn' : 'mark'))
     const gone = new Set(a.holes.map(h => h.tile))
     for (const tile of gone) odd.set(tile, KINDS.indexOf(gone.has(tile - a.cols) ? 'pit' : 'hole'))
     const was = this.odd
