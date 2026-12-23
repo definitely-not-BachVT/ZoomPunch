@@ -84,6 +84,8 @@ export const sound = {
   respawn: () => tone(1100, 420, 0.5, 0.14),
   /** Báo sắp có biến cố trên sàn. */
   alarm: () => { for (const n of [0, 0.18]) tone(880, 860, 0.13, 0.2, 'square', n) },
+  /** Bạn sắp đáp vào chỗ rơi. */
+  danger: () => { for (const n of [0, 0.09]) tone(1480, 1480, 0.06, 0.22, 'square', n) },
   wind: () => { noise(0.9, 0.35, 900); tone(240, 330, 0.7, 0.04) },
   /** Một nhịp đất rung; ô nứt vỡ. */
   quake: () => { noise(0.8, 1, 200); tone(58, 34, 0.75, 0.6) },

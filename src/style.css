@@ -81,6 +81,10 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #clock { position: fixed; left: calc(50% - 28px); top: 14px; translate: -50% 0; display: grid; place-items: center; min-width: 104px; height: 48px; padding: 4px 14px 0; font: 800 28px/1 var(--display); font-variant-numeric: tabular-nums; background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 4px 0 var(--ink); }
 #clock.late { color: #fff; background: var(--red); }
 #clock.extra { font-size: 20px; }
+/* Sắp đáp vào chỗ rơi */
+.tag.danger { background: var(--red); animation: danger .3s ease-in-out infinite alternate; } .tag.danger::before { content: '!'; font-size: 30px; line-height: 1; }
+@keyframes danger { to { scale: 1.18; } }
+.reduced .tag.danger { animation: none; }
 #score { position: fixed; left: 16px; top: 14px; width: 176px; margin: 0; padding: 4px 6px; list-style: none; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink); }
 #score li { display: flex; align-items: center; gap: 7px; padding: 2px 6px 1px; font: 800 16px/1.35 var(--display); border-radius: 7px; }
 #score .you { color: #fff; background: var(--you); }
@@ -91,7 +95,12 @@ body:not(.dm) :is(#score, #clock, #feed, #shout) { display: none; }
 #feed i { font-style: normal; color: var(--ink-soft); } #feed em { font-style: normal; color: var(--red-dark); }
 #event { position: fixed; left: 50%; top: 74px; translate: -50% 0; display: flex; gap: 10px; pointer-events: none; }
 #event > div { display: flex; align-items: center; gap: 8px; padding: 3px 12px 2px 10px; font: 800 19px/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--paper); border: 3px solid var(--ink); border-radius: 999px; box-shadow: 0 3px 0 var(--ink); }
-#event .soon { background: var(--yellow); } #event i { display: grid; }
+#event .soon { background: var(--yellow); }
+/* Vừa báo thì hiện to cho kịp thấy, rồi thu về chỗ cũ */
+#event .new { transform-origin: top; animation: announce .95s ease-out both; }
+@keyframes announce { 0% { transform: translateY(24px) scale(1.4); opacity: 0; } 12% { transform: translateY(24px) scale(2.3); opacity: 1; } 20%, 78% { transform: translateY(24px) scale(2.1); } 100% { transform: none; } }
+.reduced #event .new { animation: none; }
+#event #event i { display: grid; }
 #shout { position: fixed; left: 50%; top: 124px; translate: -50% 0; pointer-events: none; }
 #shout > div { display: grid; justify-items: center; gap: 10px; animation: shout 1.8s ease-out forwards; }
 #shout strong { font: 800 62px/1 var(--display); color: var(--yellow); white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 12px var(--ink); }

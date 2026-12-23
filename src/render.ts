@@ -1,8 +1,8 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { cloudOf, hidden, sight, tileAt, wallsOf, type Arena } from './arena.ts'
-import { CHARACTERS, EVENTS, MODES, TIMED, type CharId, type Mode, type Slot } from './data.ts'
+import { cloudOf, hidden, isTrap, sight, tileAt, wallsOf, type Arena } from './arena.ts'
+import { CHARACTERS, EVENTS, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
 import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
@@ -213,6 +213,8 @@ export class View {
   private readonly cloud = new THREE.Group()
   /** Mép sàn vẽ lại trên mây, để luôn biết đâu là chỗ rơi. */
   private readonly rim = new THREE.Group()
+  /** Người chơi sắp đáp vào hố, ô sắp rơi hoặc ô nứt sắp vỡ. */
+  danger = false
   /** Sắp chỉ chỗ cho người chơi: vào trận hoặc vừa hồi sinh. */
   private beacon = false
   private readonly look = { x: MODES.duel.cols / 2, z: MODES.duel.rows / 2, zoom: 1 }
@@ -454,25 +456,29 @@ export class View {
 
     const me = player === null ? null : s.f[player]!
     this.ring.visible = me !== null && !me.falling
+    this.danger = false
     if (me && player !== null) {
       this.ring.position.set(at[player]!.x, 0, at[player]!.z)
       const air = landIn(me)
       const left = me.rest + air
-      // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp
-      this.beat.color.set(!me.stun && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : YOU)
       // Đường đi tới lúc đáp: phần tự lái cộng phần bị đẩy; lúc lún vào bạt thì phần bị đẩy tạm dừng
       const drift = (n: 'x' | 'z') => {
         const k = n === 'x' ? me.kx : me.kz
         const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[player]![n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
         return v * left + k * air
       }
+      const x = me.x + drift('x')
+      const z = me.z + drift('z')
+      this.danger = !me.falling && isTrap(s.arena, x, z, me.char)
+      // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp; sắp đáp vào chỗ rơi thì đỏ
+      this.beat.color.set(!me.stun && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : this.danger ? '#cf3527' : YOU)
       if (me.falling || me.act?.phase === 'active') this.floor.setTarget(null)
-      else this.floor.setTarget(me.x + drift('x'), me.z + drift('z'))
+      else this.floor.setTarget(x, z)
     } else this.floor.setTarget(null)
 
     for (const tile of this.floor.sync(s.arena)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
     if (dt && s.arena.on.some(h => h.kind === 'quake' && h.warn <= 0)) this.shake = Math.max(this.shake, 0.6 + Math.random() * 0.7)
-    this.floor.update(dt)
+    this.floor.update(dt, this.reduced)
     for (let n = this.fx.length - 1; n >= 0; n--) {
       const f = this.fx[n]!
       f.t += dt
@@ -737,6 +743,18 @@ export class View {
       this.walls.delete(tile)
     }
     const h = a.on.find(o => o.kind === 'wall')
+    if (h && h.warn > 0) for (const tile of h.tiles) { // bóng khối tường nhấp nhô, cao dần
+      const t = WARN - h.warn
+      const high = WALL * (this.reduced ? 0.5 : 0.2 + 0.2 * t + 0.16 * Math.sin(2 * Math.PI * (1.2 * t + 0.9 * t * t)))
+      const [x, z] = [tile % a.cols + 0.5, Math.floor(tile / a.cols) + 0.5]
+      for (const [size, tint, shift] of [[0.92, '#2b2a33', 0], [0.84, '#c98b52', 0.002]] as const) {
+        const front = this.flat(new THREE.PlaneGeometry(size, high), tint, 20 + z * 2 + shift, 0.45)
+        front.position.set(x, high / 2, z + 0.46)
+        const top = this.flat(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), shift ? '#e2ad74' : tint, 20 + z * 2 + shift + 0.001, 0.45)
+        top.position.set(x, high, z)
+        this.live.add(front, top)
+      }
+    }
     for (const tile of now) {
       let w = this.walls.get(tile)
       if (!w) {
@@ -823,8 +841,9 @@ export class View {
       m.position.set(flat ? cols / 2 : n % 2 ? cols + 0.05 : -0.05, 0, flat ? (n % 2 ? rows + 0.05 : -0.05) : rows / 2)
       m.scale.set(flat ? cols + wide : wide, 1, flat ? wide : rows + wide)
     })
-    const shade = this.flat(this.disc, '#2b2a33', 5.4, 0.22)
-    shade.position.set(c.x, 0, c.z + 0.4)
+    const h = s.arena.on.find(o => o.kind === 'storm')!
+    const shade = this.flat(this.disc, '#2b2a33', 5.4, h.warn > 0 ? 0.42 : 0.22)
+    shade.position.set(c.x + (h.dx >= 0 ? 1 : -1) * c.rx * 0.8 * (h.warn / WARN), 0, c.z + 0.4) // lúc báo trước, bóng đi trước mây
     shade.scale.set(c.rx * size, 1, c.rz * size)
     this.live.add(shade)
   }
@@ -850,7 +869,7 @@ export class View {
     if (h.warn > 0 || this.reduced) {
       const slide = this.reduced ? 0 : (h.warn * 1.2) % 1
       for (let x = a.cols / 2 % 4; x < a.cols; x += 4) for (let z = a.rows / 2 % 3; z < a.rows; z += 3) {
-        for (const [k, tint, order] of [[2.6, '#2b2a33', 5.6], [1.9, '#ffffff', 5.7]] as const) {
+        for (const [k, tint, order] of [[3.5, '#2b2a33', 5.6], [2.7, '#ffffff', 5.7]] as const) {
           const shape = new THREE.Shape([[0.24, 0], [-0.17, -0.25], [-0.07, 0], [-0.17, 0.25]].map(([u, v]) => new THREE.Vector2(u! * k, v! * k)))
           const m = this.flat(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), tint, order, h.warn > 0 ? 1 : 0.5)
           m.position.set(x + h.dx * (0.5 - slide), 0, z + h.dz * (0.5 - slide))
@@ -858,11 +877,11 @@ export class View {
           this.live.add(m)
         }
       }
-      return
+      if (this.reduced) return
     }
     this.gust -= dt
     if (this.gust > 0 || dt === 0) return
-    this.gust = 0.05
+    this.gust = h.warn > 0 ? 0.05 + 0.1 * h.warn : 0.05 // vài vệt gió tới trước, dày dần
     const x = Math.random() * (a.cols + 4) - 2
     const z = Math.random() * (a.rows + 4) - 2
     const front = Math.random() < 0.4 // số ít bay trước mặt mọi người

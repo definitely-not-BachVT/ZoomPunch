@@ -76,6 +76,7 @@ function start(next: 'menu' | 'play'): void {
   bots = state.f.map((_, i) => (i === 0 && next !== 'menu' ? null : createBot(i, random)))
   clock = 0
   overFor = 0
+  warned = -9
   flightStart = state.f.map(() => null)
   queued = null
   jump = false
@@ -241,6 +242,7 @@ function pop(text: string, x: number, y: number, z: number): void {
 }
 
 let tags: HTMLElement[] | null = null
+let warned = -9 // lúc kêu bíp gần nhất
 function updateTags(): void {
   if (mode === 'menu') { tags?.forEach(t => t.remove()); tags = null; return }
   tags ??= (match ? PEOPLE.map((p, i) => sign(i, 14) + p.name) : ['Bạn', 'Máy']).map((t, i) => {
@@ -250,6 +252,9 @@ function updateTags(): void {
     $('pops').append(el)
     return el
   })
+  const me = tags[0]!
+  if (view.danger && !me.classList.contains('danger') && !paused && state.t - warned > 0.6) { sound.danger(); warned = state.t }
+  me.classList.toggle('danger', view.danger)
   const all = match !== null || settings.zoom <= 0.7 // nhìn gần thì chỉ cần nhãn của mình
   const at = state.f.map(f => view.project(f.x, f.y + (match ? 1.95 : 1.6), f.z))
   // Hai nhãn sát nhau thì tách ra hai bên
@@ -257,7 +262,7 @@ function updateTags(): void {
   tags.forEach((el, i) => {
     const push = close ? (i === (at[0]!.x <= at[1]!.x ? 0 : 1) ? -30 : 30) : 0
     el.style.left = `${at[i]!.x + push}px`
-    el.style.top = `${at[i]!.y}px`
+    el.style.top = `${i ? at[i]!.y : Math.max(52, at[i]!.y)}px` // nhãn của mình không ra khỏi mép trên
     el.hidden = state.f[i]!.falling || (i > 0 && !all) || (i > 0 && hidden(state.arena, state.f[i]!.x, state.f[i]!.z))
   })
 }
@@ -296,7 +301,7 @@ function updateBanner(): void {
   const html = state.arena.on.map(h => {
     const { name, icon: image } = EVENTS[h.kind]
     const turn = (Math.atan2(h.dz, h.dx) * 180) / Math.PI
-    return `<div class="${h.warn > 0 ? 'soon' : ''}">${icon(image, 24)}<span>${name}${h.warn > 0 ? ` sắp tới <b>${Math.ceil(h.warn)}</b>` : ''}</span>${h.kind === 'wind' ? `<i style="rotate: ${turn}deg">${icon('huong', 22)}</i>` : ''}</div>`
+    return `<div class="${h.warn > WARN / 2 ? 'soon new' : h.warn > 0 ? 'soon' : ''}">${icon(image, 24)}<span>${name}${h.warn > 0 ? ` sắp tới <b>${Math.ceil(h.warn)}</b>` : ''}</span>${h.kind === 'wind' ? `<i style="rotate: ${turn}deg">${icon('huong', 22)}</i>` : ''}</div>`
   }).join('')
   if (html !== bannerShown) $('event').innerHTML = bannerShown = html
 }

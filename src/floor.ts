@@ -1,7 +1,7 @@
 // Sàn bạt nhún: mọi tấm bạt gộp trong một lần vẽ, chỉ cập nhật đỉnh của những ô đang lõm.
 import * as THREE from 'three'
 import type { Arena } from './arena.ts'
-import { CRACK, MODES, type Mode } from './data.ts'
+import { CRACK, MODES, WARN, type Mode } from './data.ts'
 
 const INK = '#2b2a33'
 const FRAME = '#25a39c'
@@ -154,6 +154,8 @@ export class Floor {
   private tiles: readonly string[]
   /** Những ô đang khác mặt sàn gốc: nứt thêm, sắp rơi, hố. */
   private odd = new Map<number, number>()
+  /** Ô đang báo trước, và còn bao lâu; shake: ô sắp rơi thì rung, ô sắp mọc tường thì không. */
+  private readonly alert = new Map<number, { warn: number; shake: boolean }>()
 
   constructor(mode: Mode, anisotropy: number) {
     this.mode = mode
@@ -209,7 +211,13 @@ export class Floor {
   sync(a: Arena): number[] {
     const odd = new Map<number, number>()
     for (const [tile, wear] of Object.entries(a.wear)) odd.set(Number(tile), KINDS.indexOf(wear < CRACK.full / 2 ? 'n2' : 'n3'))
-    for (const h of a.on) if (h.warn > 0) for (const tile of h.tiles) odd.set(tile, KINDS.indexOf(h.kind === 'quake' ? 'warn' : 'mark'))
+    for (const tile of this.alert.keys()) this.shape(tile, () => 0, 1)
+    this.alert.clear()
+    for (const h of a.on) if (h.warn > 0) for (const tile of h.tiles) {
+      const shake = h.kind === 'quake'
+      odd.set(tile, KINDS.indexOf(shake ? 'warn' : 'mark'))
+      this.alert.set(tile, { warn: h.warn, shake })
+    }
     const gone = new Set(a.holes.map(h => h.tile))
     for (const tile of gone) odd.set(tile, KINDS.indexOf(gone.has(tile - a.cols) ? 'pit' : 'hole'))
     const was = this.odd
@@ -224,6 +232,8 @@ export class Floor {
     this.tiles = tiles
     this.target = -1
     this.odd.clear()
+    for (const tile of this.alert.keys()) this.shape(tile, () => 0, 1)
+    this.alert.clear()
     const { cols, rows } = MODES[this.mode]
     for (let t = 0; t < cols * rows; t++) this.paint(t, this.kind(t))
   }
@@ -255,7 +265,26 @@ export class Floor {
     this.dents.set(tile, { depth, hold, t: 0 })
   }
 
-  update(dt: number): void {
+  /** Nhấc các điểm của một ô và nhuộm màu; red < 1 là ngả đỏ. */
+  private shape(tile: number, y: (a: number, b: number) => number, red: number): void {
+    const position = this.geometry.getAttribute('position') as THREE.BufferAttribute
+    const color = this.geometry.getAttribute('color') as THREE.BufferAttribute
+    for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
+      const k = (tile * N + b) * N + a
+      position.setY(k, y(CUTS[a]!, CUTS[b]!))
+      color.setXYZ(k, 1, red, red)
+    }
+    position.needsUpdate = color.needsUpdate = true
+  }
+
+  update(dt: number, reduced: boolean): void {
+    // Nhấp nháy và lắc nhanh dần cho tới lúc rơi: mắt bắt chuyển động nhanh hơn bắt màu
+    for (const [tile, { warn, shake }] of this.alert) {
+      const t = WARN - warn
+      const beat = reduced ? 1 : 0.5 - 0.5 * Math.cos(2 * Math.PI * (1.2 * t + 0.9 * t * t))
+      const tip = reduced || !shake ? 0 : Math.sin(t * 38 + tile) * (0.05 + 0.06 * t)
+      this.shape(tile, (a, b) => tip * (a - 0.5) * 2 + tip * (b - 0.5), 1 - 0.6 * beat)
+    }
     if (this.dents.size === 0) return
     const position = this.geometry.getAttribute('position') as THREE.BufferAttribute
     const color = this.geometry.getAttribute('color') as THREE.BufferAttribute
