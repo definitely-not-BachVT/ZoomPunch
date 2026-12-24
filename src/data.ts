@@ -8,8 +8,9 @@ export type Interrupt = 'none' | 'force' | 'cancel'
 /**
  * melee: vùng hình quạt trước mặt. line: đường thẳng. dash: lao tới, chạm ai thì trúng.
  * throw: tóm người gần nhất trước mặt, quăng ra sau lưng. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
+ * punch: giữ để nén, thả ra là đấm thẳng. haste: tự tăng tốc.
  */
-export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 'spin'
+export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 'spin' | 'punch' | 'haste'
 
 export type Skill = {
   id: string
@@ -26,10 +27,12 @@ export type Skill = {
   /** Góc hất lên, độ. */
   angle: number
   range: number
-  /** Nửa bề rộng (line, dash, spin). */
+  /** Nửa bề rộng (line, dash, spin, punch). */
   half?: number
-  /** Riêng spin: dải bổ dài chừng này nếu thả ngay, xoay đủ lâu thì dài bằng range. */
+  /** spin, punch: vùng trúng dài chừng này nếu thả ngay, giữ đủ lâu thì dài bằng range. */
   short?: number
+  /** Giữ chừng này giây là đầy; không có thì bằng active. */
+  full?: number
   /** Riêng spin: từ lúc thả phím tới lúc búa chạm sàn, giây. Hướng đã khóa. */
   drop?: number
   /** Riêng spin: búa quét quanh người, mỗi vòng trúng mỗi người một lần, tính như đánh thường. */
@@ -49,7 +52,6 @@ export type Skill = {
   self?: 'unstoppable' | 'heavy'
   /** Miễn đẩy bao nhiêu giây đầu; không có thì suốt lúc ra chiêu. */
   immune?: number
-  target?: 'airborne'
 }
 
 export type Character = {
@@ -89,8 +91,8 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1, h: 1.2, g: 20, mu: 0.55, speed: 2.2, dwell: 0.07, dent: 0.12, dust: 2,
     skills: [
       { id: 'cungdau', name: 'Cụng đầu', desc: 'Gập lò xo rồi bật đầu tới.', kind: 'melee', interrupt: 'none', cd: 1 / 0.75, windup: 0.2, active: HIT, power: 0.5, angle: 0, range: 1.3 },
-      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Bắn lò xo từ trong người ra, chạm tới 2 ô.', kind: 'line', interrupt: 'force', cd: 2, windup: 0.3, active: 0.12, power: 4.6, angle: 0, range: 2, half: 0.75 },
-      { id: 'battung', name: 'Bật tung', desc: 'Hất người đứng sát lên cao, bay lâu hơn.', kind: 'melee', interrupt: 'force', cd: 4, windup: 0.25, active: 0.12, power: 4.6, angle: 45, range: 1.4, target: 'airborne' },
+      { id: 'damloxo', name: 'Đấm lò xo', desc: 'Giữ phím để nén lò xo, thả ra là đấm. Nén càng lâu (tối đa 1 giây) thì với càng xa và càng mạnh; đối thủ càng gần càng văng xa.', kind: 'punch', interrupt: 'force', cd: 2.5, windup: 0.2, active: 2, full: 1, power: 4.6, early: done => 1 + 0.6 * done, rim: 0.6, angle: 0, short: 1.5, range: 3.5, half: 0.75 },
+      { id: 'daycot', name: 'Lên dây cót', desc: 'Đi nhanh hơn 60% trong 3 giây, mỗi cú nảy bay xa hơn hẳn.', kind: 'haste', interrupt: 'none', cd: 6, windup: 0.1, active: HIT, power: 0, angle: 0, range: 0 },
       { id: 'sieunay', name: 'Siêu nảy', desc: 'Giáng xuống chỗ đối thủ vừa đứng, tối đa 5 ô, đẩy mọi người trong 2 ô.', kind: 'leap', interrupt: 'force', cd: ULT_CD, power: 6.8, windup: 0.5, active: 0.35, angle: 20, range: 2, self: 'unstoppable' },
     ],
   },
@@ -130,6 +132,8 @@ export const DRIFT = 0.5
 export const COMBO = { step: 0.2, max: 2 }
 /** Trúng đánh thường thì đi chậm lại một lúc. */
 export const SLOW = { time: 0.5, speed: 0.7 }
+/** Lên dây cót: đi nhanh hơn chừng này lần. */
+export const HASTE = { time: 3, speed: 1.6 }
 /** Nhún đúng nhịp: bấm lệch lúc chạm sàn không quá window giây thì cú nảy đó cao và nhanh hơn chừng này lần, chiêu bấm trong lúc đó mạnh hơn.
  * power và refund tính theo bậc chuỗi nhịp 0–3: chiêu mạnh hơn mấy lần, và mỗi lần nhún đúng thì hai kỹ năng K, L hồi sớm mấy giây. */
 export const TIMED = { window: 0.1, h: 1.3, speed: 1.2, power: [1, 1.25, 1.4, 1.55], refund: [0, 0.25, 0.25, 0.5] } as const

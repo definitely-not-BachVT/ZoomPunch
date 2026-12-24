@@ -1,10 +1,10 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
 import { blocked, createArena, hopOf, runArena, smash, tileAt, tread, wallsOf, windOf, type Arena } from './arena.ts'
-import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HEAVY, LEAP_REACH, MAX_STREAK, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
+import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HASTE, HEAVY, LEAP_REACH, MAX_STREAK, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
 
-export type Input = { mx: number; mz: number; press: Slot | null; jump?: boolean; /** Đang giữ phím Ult: chiêu vận chỉ bung khi thả. */ hold?: boolean }
+export type Input = { mx: number; mz: number; press: Slot | null; jump?: boolean; /** Còn giữ phím của chiêu đang vận: thả ra mới tung. */ hold?: boolean }
 export const IDLE: Input = { mx: 0, mz: 0, press: null }
 
 export type Act = {
@@ -66,7 +66,8 @@ export type Fighter = {
   slow: number
   /** Số kỹ năng đã trúng liên tiếp trong lần văng này. */
   combo: number
-  airborne: boolean
+  /** Còn chạy nhanh chừng này giây. */
+  haste: number
 }
 
 /** Búa khổng lồ đang đổ xuống: dải bắt đầu ở x, z, dài length; left: còn bao lâu nữa chạm sàn. */
@@ -78,7 +79,7 @@ export type SimEvent =
   /** Bấm nhún lệch nhịp. */
   | { type: 'offbeat'; who: number }
   | { type: 'cast'; who: number; slot: Slot }
-  | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number; /** Riêng búa của Tạ: dải dài chừng nào. */ length?: number }
+  | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number; /** Búa của Tạ và cú đấm lò xo: dài chừng nào. */ length?: number }
   | { type: 'hit'; who: number; by: number; slot: Slot; speed: number; timed: number; combo: number }
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
@@ -108,9 +109,14 @@ export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].ski
 /** Thời gian hồi của chiêu trong chế độ này. */
 export const cooldownOf = (s: State, f: Fighter, slot: Slot): number => skillOf(f, slot).cd * (slot === 0 ? 1 : MODES[s.mode].cd)
 const isImmune = (f: Fighter) => f.unstoppable > 0 || f.shield > 0
-export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && ['channel', 'spin'].includes(skillOf(f, f.act.slot).kind)
-/** Dải búa sẽ dài chừng nào nếu bổ lúc này. */
-export const laneOf = (skill: Skill, act: Act): number => skill.short! + (skill.range - skill.short!) * (act.phase === 'active' ? Math.min(1, act.t / skill.active) : 0)
+export const isChanneling = (f: Fighter): boolean => f.act?.phase === 'active' && ['channel', 'spin', 'punch'].includes(skillOf(f, f.act.slot).kind)
+/** Đã nén, xoay hoặc hút được bao nhiêu, 0–1. */
+export const chargeOf = (skill: Skill, act: Act): number => (act.phase === 'active' ? Math.min(1, act.t / (skill.full ?? skill.active)) : 0)
+/** Dải búa hoặc cú đấm sẽ dài chừng nào nếu thả lúc này. */
+export const laneOf = (skill: Skill, act: Act): number => skill.short! + (skill.range - skill.short!) * chargeOf(skill, act)
+/** Tốc độ đi lúc này, tính cả mọi hiệu ứng. */
+export const paceOf = (f: Fighter): number =>
+  CHARACTERS[f.char].speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.haste > 0 ? HASTE.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)
 /** Một nhịp nảy: thời gian bay cộng thời gian lún. */
 export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g) + CHARACTERS[id].dwell
 export const massOf = (f: Fighter): number => CHARACTERS[f.char].m * (f.heavy > 0 ? HEAVY.m : 1)
@@ -134,7 +140,7 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
     char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, streak: 0, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, stun: 0, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
-    act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, combo: 0, airborne: false,
+    act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, combo: 0, haste: 0,
   }
 }
 
@@ -179,6 +185,7 @@ function control(s: State, i: number, input: Input): void {
   f.shield = Math.max(0, f.shield - DT)
   f.heavy = Math.max(0, f.heavy - DT)
   f.slow = Math.max(0, f.slow - DT)
+  f.haste = Math.max(0, f.haste - DT)
   f.stun = f.launched ? Math.max(0, f.stun - DT) : 0
   if (f.stun < 1e-9) f.stun = 0
   if (f.buf && (f.buf.t -= DT) <= 0) f.buf = null
@@ -302,7 +309,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     vz += (act.dz * skill!.range) / skill!.active
   } else if (!f.stun && !f.falling) {
     const len = Math.max(1, Math.hypot(input.mx, input.mz))
-    const v = (c.speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)) / len
+    const v = paceOf(f) / len
     vx += input.mx * v
     vz += input.mz * v
   }
@@ -353,7 +360,6 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.kx *= 1 - mu
     f.kz *= 1 - mu
     if (Math.hypot(f.kx, f.kz) < RECOVER) f.launched = false
-    f.airborne = false
     s.events.push({ type: 'land', who: i, x: f.x, z: f.z })
     f.since = 0
     f.boost = false
@@ -402,6 +408,7 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
     act.y0 = f.y
     act.z0 = f.z
     if (skill.self === 'unstoppable') f.unstoppable = (skill.immune ?? skill.active) + DT
+    if (skill.kind === 'haste') f.haste = HASTE.time
     if (skill.kind !== 'leap' && !isChanneling(f)) strike(s, i, act) // các loại này tự báo lúc giáng, bung, bổ
   }
 
@@ -455,6 +462,11 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
       if (done) release(s, i, hits)
       else sweep(s, i, hits)
       break
+    case 'punch':
+      act.dx = f.fx
+      act.dz = f.fz
+      if (done) release(s, i, hits)
+      break
     case 'channel':
       if (done) release(s, i, hits)
       break
@@ -472,12 +484,29 @@ function release(s: State, i: number, hits: Hit[]): void {
   const f = s.f[i]!
   const act = f.act!
   const skill = skillOf(f, act.slot)
-  const scale = skill.early!(Math.min(1, act.t / skill.active))
+  const scale = skill.early!(chargeOf(skill, act))
   if (skill.kind === 'spin') {
     s.slams.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, length: laneOf(skill, act), scale, left: skill.drop!, timed: act.timed })
-  } else {
+  } else if (skill.kind === 'punch') punch(s, i, act, scale, hits)
+  else {
     strike(s, i, act)
     radial(s, i, hits, scale)
+  }
+}
+
+/** Cú đấm lò xo: trúng mọi người trên đường thẳng, đứng càng gần càng mạnh. */
+function punch(s: State, i: number, act: Act, scale: number, hits: Hit[]): void {
+  const f = s.f[i]!
+  const skill = skillOf(f, act.slot)
+  const length = laneOf(skill, act)
+  s.events.push({ type: 'strike', who: i, slot: act.slot, x: f.x, z: f.z, dx: act.dx, dz: act.dz, length })
+  for (const to of foesOf(s, i)) {
+    const o = s.f[to]!
+    const x = o.x - f.x
+    const z = o.z - f.z
+    const along = x * act.dx + z * act.dz
+    if (along <= -0.3 || along > length || Math.abs(x * act.dz - z * act.dx) > skill.half! || blocked(s.arena, f.x, f.z, o.x, o.z)) continue
+    hits.push({ by: i, to, slot: act.slot, skill, dx: act.dx, dz: act.dz, scale: scale * (1 - (1 - skill.rim!) * Math.max(0, along / skill.range)), timed: act.timed })
   }
 }
 
@@ -579,7 +608,6 @@ function resolve(s: State, hits: Hit[]): void {
       f.vy += v * Math.sin(a)
       f.launched = true
       f.stun = h.slot === 3 ? STUN.ult : STUN.skill
-      if (h.skill.target === 'airborne') f.airborne = true
     }
     s.events.push({ type: 'hit', who: h.to, by: h.by, slot: h.slot, speed: v, timed: h.timed, combo: basic ? 0 : f.combo })
   }
@@ -596,9 +624,9 @@ export function falls(s: State, i: number, input: Input = IDLE): boolean {
   return c.f[i]!.falling
 }
 
-/** Chiêu kéo được mình về: lướt hoặc phóng, đã hồi xong. */
+/** Chiêu kéo được mình về: lướt, phóng hoặc tăng tốc, đã hồi xong. */
 export const escapes = (f: Fighter): Slot[] =>
-  ([1, 2, 3] as const).filter(slot => f.cds[slot] <= 0 && ['dash', 'leap'].includes(skillOf(f, slot).kind))
+  ([1, 2, 3] as const).filter(slot => f.cds[slot] <= 0 && ['dash', 'leap', 'haste'].includes(skillOf(f, slot).kind))
 
 /** Chắc chắn rơi: lái ngược hướng văng hay lái vào giữa, kèm chiêu cứu nào cũng không kịp. */
 export function willFall(s: State, i: number): boolean {

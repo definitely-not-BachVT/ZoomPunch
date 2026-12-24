@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHARACTERS, COLS, type CharId, type Slot, STUN } from './data.ts'
+import { CHARACTERS, COLS, HASTE, type CharId, type Slot, STUN } from './data.ts'
 import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
-import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, paceOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
+/** Các chiêu có đánh người: bỏ chiêu tự tăng tốc. */
+const attacks = (id: CharId): Slot[] => ([0, 1, 2, 3] as const).filter(slot => CHARACTERS[id].skills[slot].power > 0)
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
 const near = (a: number, b: number, eps: number, msg?: string) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} khác ${b}`)
 function run(s: State, seconds: number, a: Input = IDLE, b: Input = IDLE): SimEvent[] {
@@ -92,7 +94,7 @@ test('chiêu bấm trong cú nảy đúng nhịp đẩy mạnh hơn theo bậc c
     }
     throw Error(`${a} ${slot} không trúng`)
   }
-  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) for (const [streak, power] of [[1, 1.25], [2, 1.4], [3, 1.55]] as const) near(speed(id, slot, streak) / speed(id, slot, 0), power, 1e-6, `${id} ${slot} ${streak}`)
+  for (const id of IDS) for (const slot of attacks(id)) for (const [streak, power] of [[1, 1.25], [2, 1.4], [3, 1.55]] as const) near(speed(id, slot, streak) / speed(id, slot, 0), power, 1e-6, `${id} ${slot} ${streak}`)
 })
 
 test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không được; gõ liên tục cũng vậy', () => {
@@ -137,7 +139,7 @@ test('nhả hai phím chéo lệch nhau một chút vẫn giữ hướng chéo; 
 })
 
 test('chiêu bay đúng hướng đang nhìn, không tự chỉnh vào đối thủ; xoay được lúc diễn, khóa 0,1 giây trước khi ra đòn', () => {
-  const s = duel('loxo', 'bong', 1.4)
+  const s = duel('ta', 'bong', 1.4)
   s.f[1].z = 5.6
   step(s, [press(1, 1, 0), IDLE])
   assert.deepEqual([s.f[0].act!.dx, s.f[0].act!.dz], [1, 0])
@@ -168,7 +170,7 @@ test('đánh thường: đẩy nhẹ, không mất điều khiển, làm chậm 
 })
 
 test('không xét độ cao: đứng trong vùng là trúng, dù đang ở cao hay thấp', () => {
-  for (const id of IDS) for (const slot of [0, 1, 2, 3] as const) {
+  for (const id of IDS) for (const slot of attacks(id)) {
     if (id === 'ta' && slot === 3) continue // sóng có luật riêng
     const s = duel(id, 'bong', 0.7)
     step(s, [press(slot), IDLE])
@@ -187,12 +189,12 @@ test('combo: kỹ năng trúng khi còn đang văng mạnh thêm 20% mỗi đòn
       s.f[0].x = 6; s.f[1].x = 7; s.f[1].z = s.f[0].z
       step(s, [IDLE, IDLE])
       const e = s.events.find(e => e.type === 'hit')
-      if (e?.type === 'hit') return [e.combo, e.speed / CHARACTERS.loxo.skills[1].power] as const
+      if (e?.type === 'hit') return [e.combo, e.speed] as const
     }
   }
   s.f[1].launched = false
   const got = [1, 2, 3, 4].map(() => { const g = punch(); s.f[1].kx = 9; return g }) // giữ cho còn văng
-  got.forEach(([n, k], i) => { assert.equal(n, i + 1); near(k, [1, 1.2, 1.4, 1.4][i]!, 1e-6) })
+  got.forEach(([n, k], i) => { assert.equal(n, i + 1); near(k / got[0]![1], [1, 1.2, 1.4, 1.4][i]!, 0.05) })
   s.f[1].kx = 0; s.f[1].kz = 0; run(s, 2); assert.equal(s.f[1].launched, false)
   assert.equal(punch()[0], 1)
 })
@@ -470,7 +472,7 @@ test('trúng thẳng Ult: ở giữa sàn thì còn cứu được, sát mép th
 })
 
 test('chiêu cơ bản vẫn đẩy được người lái ngược', () => {
-  for (const by of IDS) for (const slot of [1, 2] as const) for (const to of IDS) {
+  for (const by of IDS) for (const slot of attacks(by)) if (slot === 1 || slot === 2) for (const to of IDS) {
     const s = struck(by, slot, to, COLS - 4)
     let far = 4
     for (let n = 0; n < 400 && s.f[1].launched; n++) { step(s, [IDLE, { mx: -1, mz: 0, press: null }]); far = Math.max(far, s.f[1].x) }
@@ -543,4 +545,52 @@ test('chuỗi nhịp: đúng thì lên bậc tới 3 và hồi K, L; bỏ một 
     assert.ok(run(s, 0.4).some(e => e.type === 'offbeat'), id)
     assert.equal(s.f[0].streak, 0, id)
   }
+})
+
+// ---------- Lò Xo
+/** Lò Xo nén chừng này giây, đối thủ bị giữ cách x ô dọc, z ô ngang. Trả về tốc độ văng, hoặc 0 nếu trượt. */
+function spring(seconds: number, x: number, z = 0): number {
+  const s = duel('loxo', 'loxo')
+  step(s, [press(1), IDLE])
+  for (let t = 0; t < 4; t += DT) {
+    Object.assign(s.f[1], { x: s.f[0].x + x, z: s.f[0].z + z })
+    step(s, [t < 0.2 + seconds ? HOLD : IDLE, IDLE])
+    const e = s.events.find(e => e.type === 'hit')
+    if (e?.type === 'hit') return e.speed
+  }
+  return 0
+}
+
+test('Đấm lò xo: nén lâu thì với xa và mạnh hơn, đầy sau 1 giây; càng gần càng văng xa', () => {
+  const { power, early, rim, short, range, half } = CHARACTERS.loxo.skills[1]
+  near(spring(0, 0), power * early!(0), 0.25); near(spring(1, 0), power * early!(1), 0.01)
+  assert.equal(spring(1, 0), spring(1.8, 0)) // giữ thêm không mạnh hơn
+  near(spring(1, range - 0.01) / spring(1, 0), rim!, 0.01)
+  assert.ok(spring(1, 1) > spring(1, 2) && spring(1, 2) > spring(1, 3))
+  assert.equal(spring(0, short! + 0.3), 0); assert.ok(spring(1, short! + 0.3) > 0)
+  assert.equal(spring(1, range + 0.05), 0); assert.equal(spring(1, 1, half! + 0.05), 0)
+})
+
+test('Đấm lò xo: vừa nén vừa đi chậm và xoay được, quá 2 giây tự đấm, trúng kỹ năng thì đấm sớm', () => {
+  const s = createState('loxo', 'ta'), f = s.f[0]
+  f.cds = [0, 0, 0, 0]; s.f[1].x = 15; f.x = 4
+  step(s, [press(1), IDLE]); run(s, 0.25, HOLD); assert.ok(isChanneling(f))
+  const { z } = f
+  run(s, 0.5, { mx: 0, mz: 1, press: null, hold: true })
+  near(f.z - z, CHARACTERS.loxo.speed * 0.7 * 0.5, 0.01); assert.deepEqual([f.act!.dx, f.act!.dz], [0, 1])
+  assert.equal(run(s, 1.5, HOLD).filter(e => e.type === 'strike' && e.who === 0).length, 1); assert.equal(f.act, null)
+
+  const d = duel('loxo', 'ta')
+  step(d, [press(1), press(1)])
+  const e = run(d, 0.6, HOLD)
+  assert.ok(e.some(v => v.type === 'forced' && v.who === 0)); assert.ok(e.some(v => v.type === 'hit' && v.who === 1))
+})
+
+test('Lên dây cót: đi nhanh hơn 60% trong 3 giây, không đánh ai, cộng dồn với lúc nén', () => {
+  const s = duel('loxo', 'bong'), f = s.f[0], { speed } = CHARACTERS.loxo
+  f.x = 2; s.f[1].x = 15
+  step(s, [press(2), IDLE]); assert.ok(!run(s, 0.2).some(e => e.type === 'hit')); assert.ok(f.haste > 0)
+  near(paceOf(f), speed * HASTE.speed, 1e-9)
+  step(s, [press(1), IDLE]); run(s, 0.3, HOLD); near(paceOf(f), speed * HASTE.speed * 0.7, 1e-9)
+  run(s, 3); assert.equal(f.haste, 0); near(paceOf(f), speed, 1e-9)
 })

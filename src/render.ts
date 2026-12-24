@@ -5,7 +5,7 @@ import { cloudOf, hidden, isTrap, sight, tileAt, wallsOf, type Arena } from './a
 import { CHARACTERS, EVENTS, MAX_STREAK, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
-import { isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
+import { chargeOf, isChanneling, landIn, laneOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
@@ -30,7 +30,7 @@ type Fx = { mesh: THREE.Mesh; t: number; life: number; tick: (k: number, mesh: T
 type Sprite = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
 /** Những dấu dưới chân của một người chơi. beat: màu vòng chân, cross: dấu ✕ ở đúng điểm sắp đáp. */
 type Feet = { ring: THREE.Mesh; /** Mỗi bậc chuỗi nhịp thêm một vòng vàng. */ beats: THREE.Mesh[]; beat: THREE.MeshBasicMaterial; cross: THREE.Group; ink: THREE.MeshBasicMaterial }
-type Actor = { mesh: Sprite; arm: Sprite; /** Viền sáng quanh thân và vũ khí, chỉ hai người đầu có. */ halo: THREE.Mesh[]; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number]; /** Rơi qua hố trong sàn: giữa hố đó. null: rơi ngoài mép. */ pit: [number, number] | null }
+type Actor = { mesh: Sprite; arm: Sprite; /** Viền sáng quanh thân và vũ khí, chỉ hai người đầu có. */ halo: THREE.Mesh[]; shadow: THREE.Mesh; pose: Slot | null; poseLeft: number; dir: [number, number]; /** Cú đấm lò xo vừa rồi dài mấy ô. */ length: number; /** Còn bao lâu nữa thả vệt gió tăng tốc. */ rush: number; since: number; trail: number; trailColor: string; /** Bị Tạ quăng: thời gian bay qua đầu, và còn lại bao lâu, bị nhấc từ chỗ lệch bao xa. */ toss: number; tossLeft: number; from: [number, number]; /** Rơi qua hố trong sàn: giữa hố đó. null: rơi ngoài mép. */ pit: [number, number] | null }
 
 /** Hình bóng một màu của tấm hình, chép lệch ra 12 phía thành viền dày. */
 function haloMesh(plane: THREE.BufferGeometry, width: number, color: string): THREE.Mesh {
@@ -54,6 +54,14 @@ const FEEL: Record<CharId, { squash: number; stretch: number; time: number; sway
 
 /** Dáng một lúc của hoạt cảnh. tilt: ngả về hướng nhìn (radian); aim: chĩa vũ khí lên thêm; mid, reach, lift: chỗ cầm, theo đơn vị hình; turn: vũ khí quét ngang quanh người, góc trên mặt sàn; swing: vũ khí vung từ trước (0) qua đầu ra sau (π). */
 type Pose = { body: string; arm?: string; tilt?: number; sx?: number; sy?: number; grow?: number; aim?: number; mid?: number; reach?: number; lift?: number; turn?: number; swing?: number }
+
+/** Lò Xo nén rồi đấm. charge: đã nén 0–1; length: cú đấm vừa rồi dài mấy ô (hình găng vẽ cho 2 ô). */
+function springPose(phase: 'windup' | 'active' | 'after', k: number, t: number, charge: number, length: number): Pose {
+  if (phase === 'after') return { body: 'tall', arm: 'glove', tilt: 0.25, sy: 1.08, grow: length / 2 }
+  const shake = charge === 1 ? 0.03 * Math.sin(t * 60) : 0 // đầy rồi thì run lên
+  const tight = phase === 'windup' ? 0.15 * k : 0.15 + 0.3 * charge
+  return { body: 'butt', arm: 'glove', tilt: -0.12 - 0.12 * charge, sx: 1 + tight * 0.7 + shake, sy: 1 - tight - shake, grow: 0.32 + 0.2 * charge }
+}
 
 const CANNON = { arm: 'cannon', mid: 30, reach: 24, lift: 52, grow: 0.9 }
 /**
@@ -351,7 +359,7 @@ export class View {
       ;(to as Sprite).add(m)
       return m
     }))
-    return { mesh, arm, halo, shadow, pose: null, poseLeft: 0, dir: [0, 1], since: 9, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0], pit: null }
+    return { mesh, arm, halo, shadow, pose: null, poseLeft: 0, dir: [0, 1], length: 0, since: 9, rush: 0, trail: 0, trailColor: '#f5b82e', toss: 0, tossLeft: 0, from: [0, 0], pit: null }
   }
 
   /** Bắt đầu trận mới. duo: người thứ hai cũng là người chơi, nên mang màu tím. */
@@ -442,10 +450,11 @@ export class View {
       const skill = skillOf(f, e.slot)
       a.pose = e.slot
       a.dir = [e.dx, e.dz]
+      a.length = e.length ?? 0
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, skill.kind === 'throw' ? TOSS : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
       if (skill.recoil) { this.airRings(e, f.y, sight(s.arena, e.x, e.z, e.dx, e.dz, skill.range)); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
-      if (e.length) this.crash(e, e.length, s.arena)
+      if (skill.kind === 'spin') this.crash(e, e.length!, s.arena)
       if (skill.kind === 'leap') { this.dust(e.x, e.z, 3, false); this.shake = 1 }
     } else if (e.type === 'hit') {
       this.burst(f, e.timed > 0)
@@ -577,12 +586,13 @@ export class View {
     const drawn = windup && !['lines', null].includes(POSES[f.char].moves[act.slot]![1])
     const slot = active || drawn ? act!.slot : a.poseLeft > 0 && !windup ? a.pose : null
     const calling = !act && !f.stun && !f.falling && slam ? slam : null // vừa thả phím, búa khổng lồ đang đổ
-    // Bông có hoạt cảnh riêng cho K, L, I, Tạ có cho L và I; các chiêu khác dùng dáng chung
+    // Bông có hoạt cảnh riêng cho K, L, I, Tạ có cho L và I, Lò Xo có cho K; các chiêu khác dùng dáng chung
     const shown = windup ? act.slot : slot
     const [dx, dz] = act ? [act.dx, act.dz] : calling ? [calling.dx, calling.dz] : slot !== null ? a.dir : [f.fx, f.fz]
     const phase = windup ? 'windup' : active ? 'active' : 'after'
     const t = active ? act!.t : 0
     const show: Pose | null = f.char === 'bong' && shown ? bongPose(shown, phase, k, t)
+      : f.char === 'loxo' && shown === 1 ? springPose(phase, k, t, act ? chargeOf(skillOf(f, 1), act) : 0, a.length)
       : f.char === 'ta' && shown === 2 ? sumoPose(phase, k, TOSS - a.poseLeft)
       : f.char === 'ta' && (shown === 3 || calling) ? taPose(phase, k, t, Math.atan2(dz, dx), calling && 1 - calling.left / skillOf(f, 3).drop!, this.reduced) : null
     const [body, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.stun || f.falling ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
@@ -641,6 +651,17 @@ export class View {
 
     if (f.stun && !f.falling) this.stars(p, a.mesh.renderOrder)
     if (f.shield > 0 && !f.falling) this.bubble(p, a.mesh.renderOrder, f.shield > RULES.shield)
+    if (f.haste > 0 && !f.falling && !this.reduced) { // vệt gió nằm ngang sau lưng
+      a.rush -= dt
+      if (a.rush <= 0) {
+        a.rush = this.lite ? 0.12 : 0.05
+        const line = this.flat(new THREE.PlaneGeometry(0.86, 0.15).rotateX(-Math.PI / 2), '#2b2a33', 14.9, 1)
+        line.add(this.flat(new THREE.PlaneGeometry(0.8, 0.09).rotateX(-Math.PI / 2), '#ffffff', 15, 1))
+        line.position.set(p.x - f.fx * 0.7 - f.fz * (Math.random() - 0.5) * 0.9, p.y + 0.15 + Math.random() * 0.8, p.z - f.fz * 0.7 + f.fx * (Math.random() - 0.5) * 0.9)
+        line.rotation.y = Math.atan2(-f.fz, f.fx)
+        this.add(line, 0.28, (k, m) => m.scale.set(1 - k, 1, 1))
+      }
+    }
     const hot = f.streak === MAX_STREAK && !f.falling && !this.reduced // đang ở bậc nhịp cao nhất: để lại vệt vàng
     if ((f.launched || hot) && !a.pit) {
       a.trail -= dt
@@ -690,14 +711,15 @@ export class View {
         this.live.add(m)
       }
       if (skill.half !== undefined) {
-        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.range + (skill.kind === 'dash' ? skill.half : 0))
+        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.kind === 'punch' ? laneOf(skill, act) : skill.range + (skill.kind === 'dash' ? skill.half : 0))
         const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
         put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
         put(strip(long, 0), color, 5, 0.3, 1)
-        if (channel) put(new THREE.RingGeometry(skill.sweep!.range - 0.12, skill.sweep!.range, 48).rotateX(-Math.PI / 2), color, 5.2, 0.9, 1)
+        if (skill.sweep && channel) put(new THREE.RingGeometry(skill.sweep!.range - 0.12, skill.sweep!.range, 48).rotateX(-Math.PI / 2), color, 5.2, 0.9, 1)
         else put(strip(long * k, 0), color, 5.1, 0.4, 1)
         return
       }
+      if (skill.kind === 'haste') return
       const [from, angle] = skill.kind === 'melee' || skill.kind === 'throw' ? [-Math.PI / 3, (Math.PI * 2) / 3] : [0, Math.PI * 2]
       const area = (r: number) => new THREE.CircleGeometry(r, 40, from, angle).rotateX(-Math.PI / 2)
       const r = skill.range

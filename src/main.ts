@@ -6,7 +6,7 @@ import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
 import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
 import { View, ZOOM } from './render.ts'
-import { cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { chargeOf, cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const IDS = Object.keys(CHARACTERS) as CharId[]
@@ -72,11 +72,11 @@ let clock = 0
 let overFor = 0
 let flightStart: ({ x: number; z: number } | null)[] = []
 let humans = 0 // mấy người đầu danh sách là người chơi
-/** Phím từng người đang bấm. hold: đang giữ phím hoặc nút Ult. */
-const hands = [0, 1].map(() => ({ held: new Set<string>(), queued: null as Slot | null, jump: false, hold: false }))
+/** Phím từng người đang bấm. hold: các chiêu đang giữ phím hoặc nút. */
+const hands = [0, 1].map(() => ({ held: new Set<string>(), queued: null as Slot | null, jump: false, hold: new Set<Slot>() }))
 /** Hướng đang kéo cần điều khiển cảm ứng, dài 0 hoặc 1. */
 const stick = { mx: 0, mz: 0 }
-const letGo = () => { for (const h of hands) { h.held.clear(); h.hold = false }; stick.mx = stick.mz = 0 }
+const letGo = () => { for (const h of hands) { h.held.clear(); h.hold.clear() }; stick.mx = stick.mz = 0 }
 let view: View
 
 function start(next: 'menu' | 'play'): void {
@@ -121,7 +121,7 @@ function readInput(i: number): Input {
   let mz = 0
   for (const code of h.held) { mx += moves[code]![0]; mz += moves[code]![1] }
   if (i === 0) { mx += stick.mx; mz += stick.mz }
-  const input = { mx, mz, press: h.queued, jump: h.jump, hold: h.hold }
+  const input = { mx, mz, press: h.queued, jump: h.jump, hold: h.hold.has(state.f[i]!.act?.slot ?? 0) }
   h.queued = null
   h.jump = false
   return input
@@ -159,6 +159,8 @@ function onEvent(e: SimEvent): void {
     if (e.slot === 0) sound.basic()
     else if (recoil) sound.cannon()
     else if (kind === 'dash') sound.dash()
+    else if (kind === 'punch') sound.spring(e.length! / skillOf(f, e.slot).range)
+    else if (kind === 'haste') sound.haste()
     else if (kind === 'channel') sound.deflate()
     else if (kind === 'spin') sound.crash()
     else if (kind === 'throw') sound.toss()
@@ -169,7 +171,7 @@ function onEvent(e: SimEvent): void {
     if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible && mine) pop(f.char === 'ta' ? 'Bổ sớm!' : 'Bung sớm!', f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!' }[f.char], f.x, 2.4, f.z)
   else if (e.type === 'break' && audible) {
     sound.shatter()
     if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)
@@ -195,11 +197,13 @@ function tick(): void {
   state.events.forEach(onEvent)
   if (match) score(match)
   if (mode === 'menu') { if ((state.winner !== null || match?.over) && (overFor += DT) > 1.6) start('menu'); return }
-  for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió hoặc tiếng búa vù vù, dồn dập dần
+  for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió, búa vù vù hoặc lò xo nén, dồn dập dần
     const { t } = f.act!
-    const full = t / skillOf(f, 3).active
-    const beat = (at: number) => Math.floor(f.char === 'ta' ? 1.6 * at + 0.7 * at * at : at * 5)
-    if (beat(t) !== beat(t - DT)) (f.char === 'ta' ? sound.whoosh : sound.suck)(full)
+    const skill = skillOf(f, f.act!.slot)
+    const full = chargeOf(skill, f.act!)
+    if (skill.kind === 'punch' && full === 1) { if (t < skill.full! + 1.5 * DT) sound.ready(); continue }
+    const beat = (at: number) => Math.floor(skill.kind === 'spin' ? 1.6 * at + 0.7 * at * at : at * (skill.kind === 'punch' ? 9 : 5))
+    if (beat(t) !== beat(t - DT)) (skill.kind === 'spin' ? sound.whoosh : skill.kind === 'punch' ? sound.coil : sound.suck)(full)
   }
   for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
   for (const h of state.arena.on) {
@@ -341,9 +345,9 @@ function buildHud(): void {
     button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
     button.setAttribute('aria-keyshortcuts', letters[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
-    button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); h.queued = slot; if (slot === 3) h.hold = true })
+    button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); h.queued = slot; h.hold.add(slot) })
     // Chỉ ngón đang giữ chính nút này nhấc lên mới tính là thả; ngón lái nhấc lên thì không
-    if (slot === 3) button.addEventListener('lostpointercapture', () => { h.hold = false })
+    button.addEventListener('lostpointercapture', () => h.hold.delete(slot))
     button.addEventListener('click', e => { if (e.detail === 0) h.queued = slot })
     rows[who]!.append(button)
     return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
@@ -375,7 +379,7 @@ function updateHud(): void {
   })
   effectViews.forEach((v, i) => {
     const f = state.f[i]!
-    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.airborne && 'trenkhong', f.slow > 0 && 'cham'].filter(Boolean) as string[]
+    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.haste > 0 && 'nhanh', f.slow > 0 && 'cham'].filter(Boolean) as string[]
     const shown = on.join()
     if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span>${icon(n, 22)}</span>`).join('') }
   })
@@ -403,7 +407,7 @@ function openSettings(): void {
 function keysHtml(): string {
   const key = (keys: string[]) => keys.map(k => `<kbd>${k}</kbd>`).join('')
   const does: [(p: Pad) => string[], string][] = [
-    [p => p.go, isDuo() ? 'Di chuyển' : 'Bay theo hướng'], [p => [p.hop], isDuo() ? 'Nhún' : 'Nhún lúc vòng chân sáng vàng'], [p => [p.letters[0]!], 'Đánh thường'], [p => [p.letters[1]!], 'Kỹ năng cơ bản 1'], [p => [p.letters[2]!], 'Kỹ năng cơ bản 2'],
+    [p => p.go, isDuo() ? 'Di chuyển' : 'Bay theo hướng'], [p => [p.hop], isDuo() ? 'Nhún' : 'Nhún lúc vòng chân sáng vàng'], [p => [p.letters[0]!], 'Đánh thường'], [p => [p.letters[1]!], 'Kỹ năng cơ bản 1 (Lò Xo: giữ rồi thả)'], [p => [p.letters[2]!], 'Kỹ năng cơ bản 2'],
     [p => [p.letters[3]!], isDuo() ? 'Ult (Bông, Tạ: giữ rồi thả)' : 'Ult. Bông và Tạ phải giữ phím, thả ra mới tung chiêu'],
   ]
   return (isDuo() ? '<div class="who-keys"><b>P1</b><b>P2</b></div>' : '')
@@ -531,14 +535,14 @@ function wire(): void {
       else if (e.code === p.jump) { if (!e.repeat) h.jump = true }
       else if (slot !== undefined) {
         if (!e.repeat) h.queued = slot
-        if (slot === 3) h.hold = true
+        h.hold.add(slot)
       }
       else return
       touch(false)
       e.preventDefault()
     })
   })
-  addEventListener('keyup', e => pads().forEach((p, i) => { hands[i]!.held.delete(e.code); if (p.skills[e.code] === 3) hands[i]!.hold = false }))
+  addEventListener('keyup', e => pads().forEach((p, i) => { hands[i]!.held.delete(e.code); const slot = p.skills[e.code]; if (slot !== undefined) hands[i]!.hold.delete(slot) }))
   addEventListener('blur', letGo)
   wireStick()
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
