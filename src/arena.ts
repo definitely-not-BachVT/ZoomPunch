@@ -16,6 +16,13 @@ export function rng(seed: number): () => number {
   }
 }
 
+// Các trình duyệt có thể tính sin, cos, hypot lệch nhau ở chữ số cuối. Đấu online thì hai máy phải ra y hệt nhau,
+// nên luật chơi chỉ dùng căn bậc hai (chuẩn quy định chính xác) và làm tròn sin, cos trước khi dùng.
+export const dist = (x: number, z: number): number => Math.sqrt(x * x + z * z)
+export const clean = (v: number): number => Math.round(v * 1e6) / 1e6 || 0
+/** 8 hướng, theo phần tám vòng, bắt đầu từ +x. */
+export const EIGHTHS: readonly (readonly [number, number])[] = [[1, 0], [Math.SQRT1_2, Math.SQRT1_2], [0, 1], [-Math.SQRT1_2, Math.SQRT1_2], [-1, 0], [-Math.SQRT1_2, -Math.SQRT1_2], [0, -1], [Math.SQRT1_2, -Math.SQRT1_2]]
+
 export function createArena(mode: Mode, seed?: number): Arena {
   const { tiles, cols, rows, ring, events } = MODES[mode]
   const calm = { on: [], last: null, blew: null, holes: [], wear: {} }
@@ -27,7 +34,7 @@ export function createArena(mode: Mode, seed?: number): Arena {
   const grid = Array.from({ length: rows }, () => Array<string>(cols).fill('.'))
   for (const [kind, pairs] of Object.entries(LAYOUT[mode])) for (let n = 0; n < pairs; n++) {
     // Ô nứt phải xa giữa sàn và chỗ đứng lúc vào trận
-    const fit = spots.filter(([x, z]) => kind !== 'n' || Math.hypot(x + 0.5 - cols / 2, z + 0.5 - rows / 2) > ring + 1.5)
+    const fit = spots.filter(([x, z]) => kind !== 'n' || dist(x + 0.5 - cols / 2, z + 0.5 - rows / 2) > ring + 1.5)
     const spot = fit[Math.floor(random() * fit.length)]!
     spots.splice(spots.indexOf(spot), 1)
     const [x, z] = spot
@@ -111,7 +118,7 @@ export function cloudOf(a: Arena): { x: number; z: number; rx: number; rz: numbe
 /** Chỗ này có bị mây che không. */
 export function hidden(a: Arena, x: number, z: number): boolean {
   const c = cloudOf(a)
-  return c !== null && Math.hypot((x - c.x) / c.rx, (z - c.z) / c.rz) < 0.95
+  return c !== null && dist((x - c.x) / c.rx, (z - c.z) / c.rz) < 0.95
 }
 
 /** Đáp lên ô nứt; trả về có vỡ không. */
@@ -208,9 +215,8 @@ export function runArena(a: Arena, mode: Mode, now: number, dt: number): void {
   // Cơn gió sau lệch cơn trước ít nhất một góc vuông
   const eighth = kind === 'wind' && a.blew !== null ? (a.blew + 2 + Math.floor(random() * 5)) % 8 : Math.floor(random() * 8)
   if (kind === 'wind') a.blew = eighth
-  const angle = (eighth * Math.PI) / 4
-  const clean = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v)
-  a.on.push({ kind, warn: WARN, left: EVENTS[kind].time, dx: clean(Math.cos(angle)), dz: clean(Math.sin(angle)), tiles: kind === 'quake' ? pickHoles(a, mode, random) : kind === 'wall' ? pickWalls(a, random) : [] })
+  const [dx, dz] = EIGHTHS[eighth]!
+  a.on.push({ kind, warn: WARN, left: EVENTS[kind].time, dx, dz, tiles: kind === 'quake' ? pickHoles(a, mode, random) : kind === 'wall' ? pickWalls(a, random) : [] })
   a.last = kind
   a.seed = Math.floor(random() * 2 ** 32)
 }

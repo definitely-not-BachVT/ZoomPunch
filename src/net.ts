@@ -1,0 +1,195 @@
+// Đấu online: hai máy cùng chạy một trận và chỉ gửi phím bấm cho nhau. Phím của đối thủ chưa tới thì đoán;
+// đoán sai thì quay lại đúng bước đó rồi chạy lại (rollback). Không biết gì về đường truyền hay hình ảnh.
+import { DT, step, type Input, type SimEvent, type State } from './sim.ts'
+import type { Slot } from './data.ts'
+
+/** Phím của mình có tác dụng sau chừng này bước, để đỡ phải đoán. Nhún chỉ cho lệch 0,1 giây nên không được dài. */
+export const DELAY = 2
+/** Đoán xa nhất chừng này bước, quá thì đứng chờ đối thủ. */
+export const MAX_GUESS = 12
+/** Cứ chừng này bước thì so kết quả hai máy một lần. */
+const CHECK = Math.round(1 / DT)
+/** Cùng một tiếng hay hiệu ứng mà cách nhau dưới chừng này bước là do chạy lại, không phát nữa. Mọi nhịp lặp trong luật đều dài hơn. */
+const ECHO = 10
+
+export type Keys = { mx: number; mz: number; press: Slot | null; jump: boolean; /** Mọi chiêu đang giữ phím. */ hold: ReadonlySet<Slot> }
+
+/** Phím của một bước, gói trong một số nguyên 22 bit: mx 7, mz 7, chiêu 3, nhún 1, bốn phím đang giữ 4. */
+export type Bits = number
+const FULL = 63
+export function pack({ mx, mz, press, jump, hold }: Keys): Bits {
+  const axis = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * FULL) + FULL
+  let held = 0
+  for (const slot of hold) held |= 1 << slot
+  return axis(mx) | (axis(mz) << 7) | ((press === null ? 0 : press + 1) << 14) | (Number(jump) << 17) | (held << 18)
+}
+export const NONE: Bits = pack({ mx: 0, mz: 0, press: null, jump: false, hold: new Set() })
+/** Đoán bước kế tiếp: vẫn đi và giữ phím như cũ, nhưng không bấm lại chiêu hay nhún. */
+const guess = (bits: Bits): Bits => bits & ~(0b1111 << 14)
+
+/** Giữ phím chiêu nào chỉ có nghĩa với chiêu đang vận, nên phải xét theo trận ở đúng bước đó. */
+export function unpack(bits: Bits, s: State, i: number): Input {
+  const press = (bits >> 14) & 7
+  return {
+    mx: ((bits & 127) - FULL) / FULL, mz: (((bits >> 7) & 127) - FULL) / FULL,
+    press: press ? (press - 1) as Slot : null, jump: ((bits >> 17) & 1) === 1,
+    hold: ((bits >> (18 + (s.f[i]!.act?.slot ?? 0))) & 1) === 1,
+  }
+}
+
+/** Dấu vân tay của trận (FNV-1a), để hai máy so với nhau. */
+export function hashOf(s: State): number {
+  let h = 0x811c9dc5
+  for (const c of JSON.stringify(s)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193)
+  return h >>> 0
+}
+
+export type Packet = {
+  /** Phím từ bước from trở đi: mọi bước bên kia chưa báo nhận, nên mất gói hay nối lại đều không sao. */
+  from: number
+  bits: Bits[]
+  /** Đã nhận phím của bên kia tới trước bước này. */
+  have: number
+  /** Đang ở bước nào và đang đi trước bên kia bao nhiêu bước, để hai máy chạy đều nhau. */
+  frame: number
+  lead: number
+  check: { frame: number; hash: number } | null
+  /** Chủ phòng gửi khi hai máy lệch nhau: trận đúng ở bước check.frame. */
+  state?: State
+}
+
+export class Session {
+  /** Trận đang vẽ, có thể còn phần đoán, và trận ở bước ngay trước. */
+  state: State
+  before: State
+  /** Trận ở bước gần nhất đã đủ phím của cả hai: thắng thua chỉ xét ở đây. */
+  final: State
+  frame = 0
+  /** Đang đứng chờ phím của đối thủ. */
+  waiting = false
+  readonly me: 0 | 1
+  /** Phím từng bước của hai người; used: phím đối thủ đã dùng khi chạy, có thể là đoán. */
+  private readonly keys: [Bits[], Bits[]]
+  private readonly used: Bits[] = []
+  /** Trận ở đầu mỗi bước chưa chốt. */
+  private readonly saved = new Map<number, State>()
+  private sure = 0
+  private dirty = Infinity
+  private acked = 0
+  private lead = 0
+  private theirLead = 0
+  private rested = 0
+  private mine: { frame: number; hash: number; state: State } | null = null
+  private theirs: Packet['check'] = null
+  private readonly played = new Map<string, number>()
+
+  /** me: 0 là chủ phòng, 1 là khách. Hai máy phải bắt đầu từ cùng một trận. */
+  constructor(start: State, me: 0 | 1) {
+    this.me = me
+    this.state = structuredClone(start)
+    this.before = this.final = structuredClone(start)
+    this.saved.set(0, this.final)
+    const empty = () => Array<Bits>(DELAY).fill(NONE) // những bước đầu chưa ai kịp bấm
+    this.keys = [empty(), empty()]
+    this.acked = DELAY
+  }
+
+  private get foe() { return this.keys[1 - this.me]! }
+
+  /** Chạy một bước với phím vừa đọc. Trả về những việc mới xảy ra cần phát tiếng và hiệu ứng. Khi waiting thì phím chưa được dùng. */
+  tick(bits: Bits): SimEvent[] {
+    const news = this.settle()
+    // Đi trước đối thủ thì thỉnh thoảng nghỉ một bước cho họ theo kịp
+    const ahead = (this.lead - this.theirLead) / 2 >= 1 && this.rested >= ECHO
+    this.waiting = this.frame - this.foe.length >= MAX_GUESS || ahead
+    if (ahead) { this.lead--; this.theirLead++; this.rested = 0 }
+    if (this.waiting) return news
+    this.rested++
+    const own = this.keys[this.me]!
+    while (own.length <= this.frame + DELAY) own.push(bits)
+    this.run(news)
+    this.confirm(news)
+    return news
+  }
+
+  /** Chạy bước hiện tại, dùng phím thật nếu đã có. */
+  private run(news: SimEvent[]): void {
+    const n = this.frame
+    const { foe, me } = this
+    const theirs = foe[n] ?? guess(foe.at(-1)!)
+    this.used[n] = theirs
+    const own = this.keys[me]![n]!
+    this.before = structuredClone(this.state)
+    this.saved.set(n, this.before)
+    step(this.state, (me ? [theirs, own] : [own, theirs]).map((bits, i) => unpack(bits, this.state, i)))
+    this.frame++
+    for (const e of this.state.events) if (e.type !== 'fall' && this.fresh(e, n)) news.push(e)
+  }
+
+  /** Việc này đã phát ở gần bước n chưa. */
+  private fresh(e: SimEvent, n: number): boolean {
+    const id = [e.type, e.who, 'slot' in e ? e.slot : '', 'by' in e ? e.by : '', ...(e.type === 'smash' ? [e.x, e.z] : [])].join()
+    const at = this.played.get(id)
+    if (at !== undefined && Math.abs(n - at) < ECHO) return false
+    this.played.set(id, n)
+    return true
+  }
+
+  /** Quay lại bước đầu tiên đã đoán sai rồi chạy lại tới hiện tại. */
+  private settle(): SimEvent[] {
+    const news: SimEvent[] = []
+    if (this.dirty <= this.frame) {
+      const now = this.frame
+      this.frame = this.dirty
+      this.state = structuredClone(this.saved.get(this.dirty)!)
+      while (this.frame < now) this.run(news)
+    }
+    this.dirty = Infinity
+    this.confirm(news)
+    return news
+  }
+
+  /** Chốt các bước đã đủ phím. Rơi khỏi sàn chỉ báo ở đây, vì đoán nhầm thì không rút lại được. */
+  private confirm(news: SimEvent[]): void {
+    const end = Math.min(this.foe.length, this.frame)
+    while (this.sure < end) {
+      this.saved.delete(this.sure++)
+      this.final = this.saved.get(this.sure) ?? structuredClone(this.state)
+      news.push(...this.final.events.filter(e => e.type === 'fall' && this.fresh(e, this.sure)))
+      if (this.sure % CHECK === 0) this.mine = { frame: this.sure, hash: hashOf(this.final), state: this.final }
+    }
+  }
+
+  packet(): Packet {
+    const { mine, theirs } = this
+    const split = this.me === 0 && mine && theirs && mine.frame === theirs.frame && mine.hash !== theirs.hash
+    return {
+      from: this.acked, bits: this.keys[this.me]!.slice(this.acked), have: this.foe.length, frame: this.frame, lead: this.lead,
+      check: mine && { frame: mine.frame, hash: mine.hash }, ...(split && { state: mine.state }),
+    }
+  }
+
+  /** Nhận gói của đối thủ, gói cũ hay trùng thì bỏ qua phần đã biết. */
+  receive(p: Packet): void {
+    this.acked = Math.max(this.acked, Math.min(p.have, this.keys[this.me]!.length))
+    this.theirLead = p.lead
+    this.lead = this.frame - p.frame
+    this.theirs = p.check
+    for (let n = this.foe.length; n >= p.from && n < p.from + p.bits.length; n++) {
+      const bits = p.bits[n - p.from]!
+      this.foe.push(bits)
+      if (n < this.frame && this.used[n] !== bits) this.dirty = Math.min(this.dirty, n)
+    }
+    if (p.state && p.check && this.me === 1) this.repair(p.state, p.check)
+  }
+
+  /** Hai máy lệch nhau: lấy trận của chủ phòng ở bước đó rồi chạy lại tới hiện tại. */
+  private repair(state: State, { frame, hash }: { frame: number; hash: number }): void {
+    if (this.mine?.frame !== frame || this.mine.hash === hash) return // đã sửa rồi, hoặc đã sang lần so khác
+    state.arena.next ??= Infinity // JSON không ghi được vô cực
+    this.mine = { frame, hash, state }
+    this.saved.clear()
+    this.saved.set(frame, state)
+    this.sure = this.dirty = frame
+  }
+}

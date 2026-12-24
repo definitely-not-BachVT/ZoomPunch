@@ -1,5 +1,5 @@
 // Luật trận đấu, không biết gì về hình ảnh. Cùng đầu vào thì luôn cùng kết quả.
-import { blocked, createArena, hopOf, runArena, smash, tileAt, tread, wallsOf, windOf, type Arena } from './arena.ts'
+import { blocked, clean, createArena, dist, EIGHTHS, hopOf, runArena, smash, tileAt, tread, wallsOf, windOf, type Arena } from './arena.ts'
 import { AIM_LOCK, BUFFER, CHANNEL_SPEED, CHARACTERS, COMBO, DIAGONAL_GRACE, DRIFT, EVENTS, GRIP, HASTE, HEAVY, LEAP_REACH, MAX_STREAK, MODES, RECOVER, RIM, SLOW, STUN, TIMED, type CharId, type Mode, type Skill, type Slot } from './data.ts'
 
 export const DT = 1 / 60
@@ -131,7 +131,7 @@ const foesOf = (s: State, i: number): number[] => s.f.flatMap((o, n) => (n !== i
 /** Đối thủ gần nhất còn trên sàn. */
 export function nearestFoe(s: State, i: number): Fighter | undefined {
   const f = s.f[i]!
-  const d = (o: Fighter) => Math.hypot(o.x - f.x, o.z - f.z)
+  const d = (o: Fighter) => dist(o.x - f.x, o.z - f.z)
   return foesOf(s, i).map(n => s.f[n]!).reduce<Fighter | undefined>((best, o) => (best && d(best) <= d(o) ? best : o), undefined)
 }
 
@@ -150,7 +150,6 @@ export function createMatch(mode: Mode, chars: readonly CharId[], seed?: number)
   const { cols, rows, ring, cd } = MODES[mode]
   const f = chars.map((char, n) => {
     const a = Math.PI + (n * 2 * Math.PI) / chars.length
-    const clean = (v: number) => Math.round(v * 1e6) / 1e6
     const fighter = createFighter(char, cols / 2 + clean(ring * Math.cos(a)), rows / 2 + clean(ring * Math.sin(a)), 1)
     fighter.cds[3] *= cd
     ;[fighter.fx, fighter.fz] = snap8(-Math.cos(a), -Math.sin(a))
@@ -208,9 +207,11 @@ function control(s: State, i: number, input: Input): void {
 
 /** Hướng gần nhất trong 8 hướng. */
 export function snap8(x: number, z: number): [number, number] {
-  const a = (Math.round(Math.atan2(z, x) / (Math.PI / 4)) * Math.PI) / 4
-  const clean = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v)
-  return [clean(Math.cos(a)), clean(Math.sin(a))]
+  const flat = Math.SQRT2 - 1 // tan 22,5°: ranh giới giữa hướng thẳng và hướng chéo
+  const east = Math.abs(x) >= flat * Math.abs(z) ? (x < 0 ? -1 : 1) : 0
+  const south = Math.abs(z) > flat * Math.abs(x) ? Math.sign(z) : 0
+  const [dx, dz] = EIGHTHS.find(([a, b]) => Math.sign(a) === east && Math.sign(b) === south)!
+  return [dx, dz]
 }
 
 /** Mỗi cú nảy một lần bấm, tính cho cú chạm sàn gần nhất: sớm hoặc trễ trong khoảng cho phép là đúng. Bấm bừa thì mất lượt. */
@@ -242,7 +243,7 @@ function boost(s: State, i: number): void {
 }
 
 function face(f: Fighter, input: Input): void {
-  if (Math.hypot(input.mx, input.mz) < 1e-9) return // không giữ phím nào: giữ hướng cũ
+  if (dist(input.mx, input.mz) < 1e-9) return // không giữ phím nào: giữ hướng cũ
   const [x, z] = snap8(input.mx, input.mz)
   // Hai ngón hiếm khi nhả phím chéo cùng lúc: chờ một chút rồi mới đổi sang hướng thẳng
   const easing = f.fx !== 0 && f.fz !== 0 && (x === 0 || z === 0) && x * f.fx + z * f.fz > 0.5
@@ -256,7 +257,7 @@ function face(f: Fighter, input: Input): void {
 function leapTarget(s: State, f: Fighter, o: Fighter): { tx: number; tz: number } {
   const x = o.x - f.x
   const z = o.z - f.z
-  const k = Math.min(1, LEAP_REACH / Math.max(0.01, Math.hypot(x, z)))
+  const k = Math.min(1, LEAP_REACH / Math.max(0.01, dist(x, z)))
   const inside = (v: number, max: number) => Math.min(max - 0.5, Math.max(0.5, v))
   return { tx: inside(f.x + x * k, MODES[s.mode].cols), tz: inside(f.z + z * k, MODES[s.mode].rows) }
 }
@@ -272,7 +273,7 @@ function pullOn(s: State, i: number): [number, number] {
     if (skill.kind !== 'channel') continue
     const x = c.x - f.x
     const z = c.z - f.z
-    const d = Math.hypot(x, z)
+    const d = dist(x, z)
     if (d > skill.range || d < 0.5) continue
     const v = (skill.speed! + (skill.core! - skill.speed!) * (1 - d / skill.range)) / massOf(f)
     sum[0] += (x / d) * v
@@ -308,7 +309,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     vx += (act.dx * skill!.range) / skill!.active
     vz += (act.dz * skill!.range) / skill!.active
   } else if (!f.stun && !f.falling) {
-    const len = Math.max(1, Math.hypot(input.mx, input.mz))
+    const len = Math.max(1, dist(input.mx, input.mz))
     const v = paceOf(f) / len
     vx += input.mx * v
     vz += input.mz * v
@@ -359,7 +360,7 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     vz -= f.kz * mu
     f.kx *= 1 - mu
     f.kz *= 1 - mu
-    if (Math.hypot(f.kx, f.kz) < RECOVER) f.launched = false
+    if (dist(f.kx, f.kz) < RECOVER) f.launched = false
     s.events.push({ type: 'land', who: i, x: f.x, z: f.z })
     f.since = 0
     f.boost = false
@@ -423,7 +424,7 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
     const z = o.z - f.z
     const along = x * act.dx + z * act.dz
     const across = Math.abs(x * act.dz - z * act.dx)
-    const d = Math.hypot(x, z)
+    const d = dist(x, z)
     const push = (dx: number, dz: number) => {
       act.hits.push(to)
       hits.push({ by: i, to, slot: act.slot, skill, dx, dz, scale: 1, timed: act.timed })
@@ -521,7 +522,7 @@ function sweep(s: State, i: number, hits: Hit[]): void {
     const o = s.f[to]!
     const x = o.x - f.x
     const z = o.z - f.z
-    const d = Math.hypot(x, z)
+    const d = dist(x, z)
     if (d > range || act.hits.includes(to)) continue
     act.hits.push(to)
     const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
@@ -534,12 +535,12 @@ function radial(s: State, i: number, hits: Hit[], scale: number): void {
   const f = s.f[i]!
   const act = f.act!
   const skill = skillOf(f, act.slot)
-  breakWalls(s, i, (x, z) => Math.hypot(x - f.x, z - f.z) <= skill.range)
+  breakWalls(s, i, (x, z) => dist(x - f.x, z - f.z) <= skill.range)
   for (const to of foesOf(s, i)) {
     const o = s.f[to]!
     const x = o.x - f.x
     const z = o.z - f.z
-    const d = Math.hypot(x, z)
+    const d = dist(x, z)
     if (d > skill.range) continue
     const [dx, dz] = d < 0.05 ? [act.dx, act.dz] : [x / d, z / d]
     const fall = skill.rim === undefined ? (1 - RIM) * Math.max(0, d / skill.range - 0.5) * 2 : ((1 - skill.rim) * d) / skill.range
@@ -594,8 +595,9 @@ function resolve(s: State, hits: Hit[]): void {
     const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
     const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * TIMED.power[h.timed]!) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
-    f.kx += h.dx * v * Math.cos(a)
-    f.kz += h.dz * v * Math.cos(a)
+    const flat = clean(Math.cos(a))
+    f.kx += h.dx * v * flat
+    f.kz += h.dz * v * flat
     if (h.skill.kind === 'throw') { // nhấc lên ngay trên đầu người quăng rồi mới ném, nên luôn ra tới sau lưng
       Object.assign(f, spots[h.by])
       f.vy = Math.max(0, f.vy)
@@ -605,7 +607,7 @@ function resolve(s: State, hits: Hit[]): void {
       f.rest = 0 // trúng kỹ năng thì bật khỏi bạt ngay
       f.boost = false
       f.streak = 0
-      f.vy += v * Math.sin(a)
+      f.vy += v * clean(Math.sin(a))
       f.launched = true
       f.stun = h.slot === 3 ? STUN.ult : STUN.skill
     }
@@ -634,7 +636,7 @@ export function willFall(s: State, i: number): boolean {
   if (!falls(s, i)) return false
   const { cols, rows } = MODES[s.mode]
   const ways = [[-f.kx, -f.kz], [cols / 2 - f.x, rows / 2 - f.z]].map(([x, z]) => {
-    const d = Math.hypot(x!, z!) || 1
+    const d = dist(x!, z!) || 1
     return { mx: x! / d, mz: z! / d }
   })
   return ways.every(way => [null, ...escapes(f)].every(press => falls(s, i, { ...way, press })))
