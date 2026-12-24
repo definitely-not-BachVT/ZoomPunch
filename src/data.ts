@@ -117,10 +117,10 @@ export const CHARACTERS: Record<CharId, Character> = {
     id: 'muc', name: 'Mực', tagline: 'Nhanh, quăng đinh ba',
     m: 0.98, h: 1.2, g: 20, mu: 0.65, speed: 2.4, dwell: 0.05, dent: 0.1, dust: 1,
     skills: [
-      { id: 'damdinhba', name: 'Đâm đinh ba', desc: 'Đâm đinh ba tới trước.', kind: 'melee', interrupt: 'none', cd: 1 / 0.85, windup: 0.17, active: HIT, power: 0.5, angle: 0, range: 1.5 },
+      { id: 'damdinhba', name: 'Đâm đinh ba', desc: 'Đâm đinh ba tới trước.', kind: 'melee', interrupt: 'none', cd: 1 / 0.85, windup: 0.17, active: HIT, power: 0.5, angle: 0, range: 1.8 },
       { id: 'quangdinhba', name: 'Quăng đinh ba', desc: 'Quăng đinh ba bay thẳng hết sàn, đẩy văng người đầu tiên trúng phải.', kind: 'toss', interrupt: 'force', cd: 5, windup: 0.25, active: HIT, power: 4, angle: 15, range: 25, half: 0.6, speed: 18 },
       { id: 'tungtang', name: 'Tung tăng', desc: 'Cắm đinh ba xuống sàn rồi nhảy lên ngọn múa, 1,5 giây không ai chạm được. Giữ phím hướng để chọn chỗ đáp quanh đinh ba. Đáp xuống thì làm chậm mạnh người đứng gần trong 2 giây.', kind: 'dance', interrupt: 'none', cd: 9, windup: 0, active: 1.5, power: 0, angle: 0, range: 2.5, side: 1.5, splash: { range: 2.2, time: 2, speed: 0.4 }, self: 'unstoppable' },
-      { id: 'thuyquai', name: 'Đinh ba thủy quái', desc: 'Ba đòn đánh thường tiếp theo giật điện, đẩy văng rất xa. Đánh trượt vẫn mất lượt, để quá 8 giây thì hết.', kind: 'empower', interrupt: 'force', cd: ULT_CD, windup: 0.3, active: HIT, power: 6.5, angle: 20, range: 1.8, blows: { count: 3, time: 8 } },
+      { id: 'thuyquai', name: 'Đinh ba thủy quái', desc: 'Ba đòn đánh thường tiếp theo giật điện, đẩy văng rất xa. Đánh trượt vẫn mất lượt, để quá 8 giây thì hết.', kind: 'empower', interrupt: 'force', cd: ULT_CD, windup: 0.3, active: HIT, power: 6.5, angle: 20, range: 2.1, blows: { count: 3, time: 8 } },
     ],
   },
 }
