@@ -67,14 +67,14 @@ export function seenBy(s: State, me: 0 | 1): State {
   return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), events: s.events.map(swap) }
 }
 /** Những số nguyên dùng để tra bảng hay đếm: phải bằng đúng, lệch một chút là hỏng trận. */
-const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows'])
+const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows', 'wear'])
 /** Hai trận gần như một: cùng cấu trúc, cùng chữ, số chỉ lệch chút xíu do trình duyệt tính khác nhau. b tới từ máy khác, nên có thể là bất cứ thứ gì. */
 function close(a: unknown, b: unknown, name = ''): boolean {
   if (typeof a === 'number' && typeof b === 'number') return EXACT.has(name) ? a === b : Math.abs(a - b) < 1e-4
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return a === b
   const keys = Object.keys(a)
   return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length
-    && keys.every(k => Object.hasOwn(b, k) && close((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], Array.isArray(a) ? name : k))
+    && keys.every(k => Object.hasOwn(b, k) && close((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], Array.isArray(a) || name === 'wear' ? name : k)) // wear: khóa là số ô
 }
 const swap = (e: SimEvent): SimEvent => ({ ...e, who: 1 - e.who, ...('by' in e && { by: 1 - e.by }) })
 

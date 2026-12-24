@@ -5,8 +5,8 @@ import { CHARACTERS, EVENTS, MODES, WARN, type CharId, type Mode, type Slot } fr
 import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
 import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
+import { createLobby } from './lobby.ts'
 import { NONE, pack, seenBy, type Keys, type Session } from './net.ts'
-import { newKey, Room, type End } from './room.ts'
 import { View, ZOOM } from './render.ts'
 import { chargeOf, cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
@@ -25,7 +25,7 @@ const icon = (name: string, size: number) => `<svg aria-hidden="true" width="${s
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!
 
 // ---------- cài đặt, nhớ giữa các lần chơi
-const settings = { zoom: 1, focus: true, events: true, light: false, autoLight: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, char2: 'bong' as CharId, match: 'duel' as Mode | 'duo' }
+const settings = { zoom: 1, focus: true, events: true, light: false, autoLight: true, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, volume: 0.6, char: 'loxo' as CharId, char2: 'bong' as CharId, match: 'duel' as Mode | 'duo' | 'online' }
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('propunch') ?? '{}')
   if (saved && typeof saved === 'object') for (const k of Object.keys(settings) as (keyof typeof settings)[]) {
@@ -36,14 +36,13 @@ try {
 settings.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, settings.zoom))
 if (!IDS.includes(settings.char)) settings.char = 'loxo'
 if (!IDS.includes(settings.char2)) settings.char2 = 'bong'
-if (settings.match !== 'duo' && !Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
+if (settings.match !== 'duo' && settings.match !== 'online' && !Object.hasOwn(MODES, settings.match)) settings.match = 'duel'
 
 // Máy mà ngón tay là cách bấm chính thì không có bàn phím chung cho hai người
 if (settings.match === 'duo' && matchMedia('(pointer: coarse)').matches) settings.match = 'duel'
 
 /** Trận online đang chơi; null: không phải online. */
 let online: Session | null = null
-let room: Room | null = null
 const isDuo = () => !online && settings.match === 'duo'
 const pads = () => (isDuo() ? DUO : [SOLO])
 /** Người chơi này trên màn hình gọi là gì. */
@@ -84,10 +83,11 @@ const stick = { mx: 0, mz: 0 }
 const letGo = () => { for (const h of hands) { h.held.clear(); h.hold.clear() }; stick.mx = stick.mz = 0 }
 let view: View
 
-function start(next: 'menu' | 'play', session: Session | null = null): void {
+/** stay: về màn hình chính mà vẫn ở trong phòng online. */
+function start(next: 'menu' | 'play', session: Session | null = null, stay = false): void {
   mode = next
   // Rời trận online hoặc vào trận khác thì rời phòng; trận nền ở màn hình chính chạy lại thì phòng chờ vẫn giữ
-  if (!session && (online || next === 'play')) { room?.leave(); room = null }
+  if (!session && !stay && (online || next === 'play')) lobby.leave()
   online = session
   paused = false
   const rest = IDS.filter(id => id !== settings.char)
@@ -206,10 +206,32 @@ function score(m: Match): void {
   if (mode === 'play' && m.news.length) showNews(m.news)
 }
 
-/** Vào phòng online. onEnd: vì sao rời phòng. Giao diện phòng chờ làm ở bước 4, hiện chỉ gọi được từ bản dev. */
-function enter(code: string, me: 0 | 1, onEnd: (why: End) => void): Room {
-  room?.leave()
-  return room = new Room({ url: location.origin.replace('http', 'ws'), code, me, key: newKey(), build: import.meta.env.BUILD as string, onStart: s => start('play', s), onEnd })
+const lobby = createLobby({
+  get inMenu() { return mode === 'menu' },
+  get char() { return settings.char },
+  choose: char => {
+    settings.char = char
+    $('roster').querySelector<HTMLInputElement>(`[value=${char}]`)!.checked = true
+    applySettings()
+  },
+  seed: () => (settings.events ? Math.floor(Math.random() * 2 ** 31) : null),
+  play: session => start('play', session),
+  menu: () => {
+    chooseMode('online')
+    start('menu', null, true)
+  },
+  halt: () => {
+    mode = 'over'
+    overFor = 9 // đã có bảng báo riêng, không hiện bảng kết quả nữa
+    $<HTMLDialogElement>('settings').close()
+  },
+})
+
+function chooseMode(next: typeof settings.match): void {
+  settings.match = next
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name=match]')) input.checked = input.value === next
+  $('play').textContent = next === 'online' ? 'Tạo phòng' : 'Vào trận'
+  $('open-join').hidden = next !== 'online'
 }
 
 /** Chạy trận online một bước; trả về false khi phải đứng chờ đối thủ. Hết trận vẫn chạy tiếp để máy kia chốt được kết quả. */
@@ -219,7 +241,7 @@ function tickOnline(s: Session): boolean {
   before = s.waiting ? state : seenBy(s.before, s.me)
   if (!s.waiting) spend(0)
   state.events.forEach(onEvent)
-  room?.pump()
+  lobby.room?.pump()
   return !s.waiting
 }
 
@@ -273,6 +295,7 @@ function showResult(): void {
   $('result-table').innerHTML = match ? rankingHtml(match, state.f.map(f => f.char)) : ''
   if (match) showRanking(match)
   else showWinner()
+  lobby.renderResult()
   $<HTMLDialogElement>('result').showModal()
   if (isDuo()) $('result').focus() // hai người đang bấm Enter và phím cách liên tục, đừng để lỡ vào ván mới
 }
@@ -289,10 +312,11 @@ function showRanking(m: Match): void {
 }
 
 function showWinner(): void {
-  const { winner, f: [me, foe] } = state
+  const { winner, f: [me, foe] } = online ? seenBy(online.final, online.me) : state
   const [title, text] = winner === 'draw' ? ['Hòa!', 'Cả hai rơi cùng lúc.']
     : isDuo() ? [`${called(winner!)} thắng!`, `${called(1 - winner!)} đã rơi khỏi sàn.`]
     : winner === 0 ? ['Bạn thắng!', `${CHARACTERS[foe.char].name} đã rơi khỏi sàn.`]
+    : online ? ['Bạn thua!', 'Bạn đã rơi khỏi sàn.']
     : [`${called(1)} thắng!`, `${CHARACTERS[me.char].name} đã rơi khỏi sàn.`]
   $('result-title').textContent = title
   $('result-text').textContent = `${text} Trận dài ${Math.round(state.t)} giây.`
@@ -405,6 +429,7 @@ function updateBanner(): void {
 function updateHud(): void {
   if (mode === 'menu') return
   updateBanner()
+  lobby.update()
   if (match) updateScreen(match)
   skillViews.forEach(v => {
     const f = state.f[v.who]!
@@ -518,14 +543,15 @@ function wire(): void {
     }).join(''))
     $(box).addEventListener('change', e => { settings[key] = (e.target as HTMLInputElement).value as CharId; start('menu') })
   }
-  for (const input of document.querySelectorAll<HTMLInputElement>('input[name=match]')) input.checked = input.value === settings.match
-  $('modes').addEventListener('change', e => { settings.match = (e.target as HTMLInputElement).value as typeof settings.match; start('menu') })
+  chooseMode(settings.match)
+  $('modes').addEventListener('change', e => { chooseMode((e.target as HTMLInputElement).value as typeof settings.match); start('menu') })
   $('pause').innerHTML = icon('pause', 24)
   $('zoom-in').innerHTML = icon('plus', 24)
   $('zoom-out').innerHTML = icon('minus', 24)
 
   const click = (id: string, run: () => void) => $(id).addEventListener('click', e => { unlock(); run(); (e.currentTarget as HTMLElement).blur() })
-  click('play', () => start('play'))
+  click('play', () => { if (settings.match === 'online') lobby.create(); else start('play') })
+  click('open-join', () => lobby.ask())
   click('open-settings', openSettings)
   click('open-how', showHow)
   click('close-how', () => $<HTMLDialogElement>('how').close())
@@ -534,7 +560,7 @@ function wire(): void {
   click('zoom-out', () => setZoom(settings.zoom / 1.2))
   click('resume', () => $<HTMLDialogElement>('settings').close())
   click('quit', () => { $<HTMLDialogElement>('settings').close(); start('menu') })
-  click('again', () => { $<HTMLDialogElement>('result').close(); start('play') })
+  click('again', () => { if (settings.match === 'online') { lobby.again(); return }; $<HTMLDialogElement>('result').close(); start('play') })
   click('home', () => { $<HTMLDialogElement>('result').close(); start('menu') })
   $('settings').addEventListener('close', () => { paused = false })
   // Esc ở bảng kết quả: về màn hình chính. Hai nút kia đã đổi mode trước khi sự kiện này tới.
@@ -616,7 +642,8 @@ try {
   view.resize(innerWidth, innerHeight)
   wire()
   start('menu')
-  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view, online: (s: Session) => start('play', s), room: enter } })
+  lobby.fromLink()
+  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view, lobby } })
   requestAnimationFrame(t => { last = t; frame(t) })
 } catch (error) {
   console.error(error)

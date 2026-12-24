@@ -21,12 +21,14 @@
   <fieldset id="modes"><legend class="hidden">Chọn chế độ</legend>
     <label class="choice"><input class="hidden" type="radio" name="match" value="duel"><span><span class="name">1 đấu 1</span><small>Đẩy máy khỏi sàn</small></span></label>
     <label class="choice"><input class="hidden" type="radio" name="match" value="deathmatch"><span><span class="name">Deathmatch</span><small>4 người, 3 phút</small></span></label>
-    <label class="choice duo-only"><input class="hidden" type="radio" name="match" value="duo"><span><span class="name">2 người</span><small>Chung một bàn phím, đẩy nhau khỏi sàn</small></span></label>
+    <label class="choice duo-only"><input class="hidden" type="radio" name="match" value="duo"><span><span class="name">2 người</span><small>Chung một bàn phím</small></span></label>
+    <label class="choice"><input class="hidden" type="radio" name="match" value="online"><span><span class="name">Online</span><small>Đấu với bạn ở máy khác</small></span></label>
   </fieldset>
   <fieldset id="roster"><legend>Nhân vật của P1</legend></fieldset>
   <fieldset id="roster2"><legend>Nhân vật của P2</legend></fieldset>
   <div class="row">
     <button id="play" class="btn primary" type="button">Vào trận</button>
+    <button id="open-join" class="btn" type="button" hidden>Nhập mã</button>
     <button id="open-how" class="btn" type="button">Cách chơi</button>
     <button id="open-settings" class="btn" type="button">Cài đặt</button>
   </div>
@@ -41,6 +43,7 @@
   <div id="feed" role="log" aria-label="Diễn biến" aria-live="off"></div>
   <div id="shout" role="status"></div>
   <div id="event" role="status"></div>
+  <div id="link" role="status" hidden></div>
   <button id="pause" class="round" type="button" aria-label="Tạm dừng"></button>
   <div class="zoom">
     <button id="zoom-in" class="round" type="button" aria-label="Nhìn gần hơn"></button>
@@ -107,11 +110,40 @@
 <dialog id="result" tabindex="-1" aria-labelledby="result-title">
   <h2 id="result-title"></h2>
   <p id="result-text"></p>
+  <p id="result-note" role="status" hidden></p>
   <div id="result-table"></div>
   <div class="row">
     <button id="again" class="btn primary" type="button">Đấu lại</button>
+    <button id="change" class="btn" type="button" hidden>Đổi nhân vật</button>
     <button id="home" class="btn" type="button">Về màn hình chính</button>
   </div>
+</dialog>
+
+<dialog id="lobby" tabindex="-1" class="lobby wide" aria-labelledby="lobby-title">
+  <h2 id="lobby-title"></h2>
+  <div id="lobby-code" class="code" role="img"></div>
+  <p id="lobby-help">Gửi link hoặc đọc mã này cho bạn của bạn. Cứ chuyển sang chỗ khác để gửi, phòng vẫn giữ 10 phút.</p>
+  <div id="seats" class="seats" aria-live="polite"></div>
+  <fieldset id="pick" class="pick"><legend>Nhân vật của bạn</legend></fieldset>
+  <div class="row">
+    <button id="share" class="btn primary" type="button"></button>
+    <button id="ready" class="btn primary" type="button">Sẵn sàng</button>
+    <button id="lobby-leave" class="btn" type="button">Rời phòng</button>
+  </div>
+</dialog>
+
+<dialog id="join" class="lobby" aria-labelledby="join-title">
+  <h2 id="join-title">Vào phòng</h2>
+  <form id="join-form">
+    <label for="join-code">Mã phòng</label>
+    <small id="join-help">6 chữ và số, bạn của bạn đọc cho. Dán cả link cũng được.</small>
+    <input id="join-code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="join-help join-error">
+    <p id="join-error" role="alert" hidden></p>
+    <div class="row">
+      <button class="btn primary" type="submit">Vào phòng</button>
+      <button id="join-cancel" class="btn" type="button">Thôi</button>
+    </div>
+  </form>
 </dialog>
 
 <p id="fatal" role="alert" hidden></p>
