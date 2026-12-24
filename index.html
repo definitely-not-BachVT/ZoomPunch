@@ -123,6 +123,7 @@
   <h2 id="lobby-title"></h2>
   <div id="lobby-code" class="code" role="img"></div>
   <p id="lobby-help">Gửi link hoặc đọc mã này cho bạn của bạn. Cứ chuyển sang chỗ khác để gửi, phòng vẫn giữ 10 phút.</p>
+  <p id="lobby-error" class="error" role="alert" hidden></p>
   <div id="seats" class="seats" aria-live="polite"></div>
   <fieldset id="pick" class="pick"><legend>Nhân vật của bạn</legend></fieldset>
   <div class="row">
@@ -138,7 +139,7 @@
     <label for="join-code">Mã phòng</label>
     <small id="join-help">6 chữ và số, bạn của bạn đọc cho. Dán cả link cũng được.</small>
     <input id="join-code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="join-help join-error">
-    <p id="join-error" role="alert" hidden></p>
+    <p id="join-error" class="error" role="alert" hidden></p>
     <div class="row">
       <button class="btn primary" type="submit">Vào phòng</button>
       <button id="join-cancel" class="btn" type="button">Thôi</button>

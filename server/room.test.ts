@@ -258,6 +258,19 @@ test('không vào được: sai mã, phòng đầy, trùng mã, khác bản game
   assert.deepEqual([x.end, z.end], ['version', 'version'])
 })
 
+test('không có máy chủ: báo cho người chơi, có lại thì tự vào', async () => {
+  const lost = player(newCode(), 0, { url: 'ws://127.0.0.1:9' })
+  await until(() => !lost.room.linked && socket(lost.room).readyState === WebSocket.CLOSED, 'không nối được')
+  assert.equal(lost.room.stuck, false)
+  const room = lost.room as unknown as { down: number; opts: RoomOptions }
+  room.down -= 11_000
+  assert.equal(lost.room.stuck, true)
+  room.opts.url = url
+  await until(() => lost.room.linked, 'tự vào lại', 8000)
+  assert.deepEqual([lost.room.stuck, lost.end], [false, null])
+  lost.leave()
+})
+
 test('tin rác: máy chủ đóng đường truyền, đối thủ không sao', async () => {
   for (const junk of ['+', '!', 'x'.repeat(10), '{' + 'x'.repeat(9000)]) {
     const { host, guest } = await duel()

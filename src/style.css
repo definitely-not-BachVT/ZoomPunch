@@ -214,7 +214,7 @@ input[role=switch]:checked::after { translate: 32px 0; }
 #join-form label { font: 800 20px/1.2 var(--display); }
 #join-form .row { margin-top: 14px; }
 #join-code { width: 100%; height: 68px; padding: 6px 16px 0; font: 800 38px/1 var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--ink); background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; }
-#join-error { padding: 8px 14px; font-weight: 700; color: #fff; background: var(--red-dark); border-radius: 10px; }
+.lobby .error { padding: 8px 14px; font-weight: 700; color: #fff; background: var(--red-dark); border-radius: 10px; }
 #link { position: fixed; left: 50%; top: 72px; translate: -50% 0; display: flex; align-items: center; gap: 14px; padding: 6px 20px 6px 14px; white-space: nowrap; background: var(--paper); border: 3px solid var(--ink); border-radius: 16px; box-shadow: 0 4px 0 var(--ink); pointer-events: none; }
 #link b { min-width: 44px; padding-top: 5px; font: 800 44px/1 var(--display); text-align: center; color: var(--red-dark); font-variant-numeric: tabular-nums; }
 #link strong { display: block; font: 800 21px/1.2 var(--display); }

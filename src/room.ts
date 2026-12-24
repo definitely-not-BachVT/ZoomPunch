@@ -9,6 +9,9 @@ const GRACE = 10_000
 /** Hỏi máy chủ mà chừng này mili giây không thấy trả lời thì coi như đường truyền đã đứt. */
 const DEAD = 4000
 const RETRY = 500
+/** Ngoài trận mà chừng này mili giây chưa vào được máy chủ thì báo, và thử lại thưa hơn: có khi máy chủ đã hết lượt trong ngày. */
+const STUCK = 10_000
+const RETRY_SLOW = 5000
 /** Im lặng chừng này mili giây thì báo cho người chơi biết. */
 const SILENT = 1000
 /** Trận ngừng chạy chừng này mili giây là do mình chuyển thẻ hay khóa màn hình. */
@@ -86,6 +89,9 @@ export class Room {
   get theirsReady(): boolean { return this.theirs !== null }
   private get playing(): boolean { return this.session !== null && this.session.final.winner === null }
 
+  /** Mãi không vào được máy chủ. */
+  get stuck(): boolean { return this.down !== null && Date.now() - this.down > STUCK }
+
   /** Giữa trận mà có người vắng: me là chính mình, left là còn mấy giây thì xử thua. */
   get away(): { me: boolean; left: number } | null {
     if (!this.playing || this.ended) return null
@@ -152,7 +158,7 @@ export class Room {
     this.linked = this.here = false
     this.down ??= Date.now()
     this.changed()
-    setTimeout(() => { if (!this.ended) this.connect() }, RETRY)
+    setTimeout(() => { if (!this.ended) this.connect() }, this.stuck ? RETRY_SLOW : RETRY)
   }
 
   private hear(text: string): void {
@@ -224,7 +230,7 @@ export class Room {
 
   private watch(): void {
     const now = Date.now()
-    if (this.down !== null) { if (now - this.down > (this.playing ? this.grace : LOBBY)) this.finish('lost'); return }
+    if (this.down !== null) { if (now - this.down > (this.playing ? this.grace : LOBBY)) this.finish('lost'); else this.changed(); return }
     if (this.ws.readyState !== WebSocket.OPEN || (this.asked && now - this.asked > DEAD)) { // không đợi onclose: đường đứt ngầm có khi vài phút mới báo
       const dead = this.ws
       this.down = this.asked || now
