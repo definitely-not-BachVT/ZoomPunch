@@ -1257,10 +1257,12 @@ export class View {
     }
   }
 
-  /** Một ô dài bao nhiêu điểm ảnh ở mức nhìn 1. Màn hình dọc thì không cố nhét cả sàn, chỉ thấy khoảng 10 ô rồi đi theo người chơi. */
+  /** Một ô dài bao nhiêu điểm ảnh ở mức nhìn 1. 1 đấu 1 thì vừa cả sàn; Deathmatch và màn hình dọc thì chỉ thấy một phần rồi đi theo người chơi. */
   private unit(): number {
     const { x: w, y: h } = this.size
-    return w < h ? Math.min(w / 10, h / 14) : Math.min(w / 21.3, h / 12)
+    if (w < h) return Math.min(w / 10, h / 14)
+    const { cols, rows } = MODES.duel
+    return this.mode === 'duel' ? Math.min(w / (cols + 4.3), h / (rows * Math.sin(PITCH) + 5.1)) : Math.min(w / 21.3, h / 12)
   }
 
   private moveCamera(at: { x: number; y: number; z: number }[], players: number, away: boolean, dt: number): void {

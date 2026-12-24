@@ -158,15 +158,17 @@ export const MAX_STREAK = 3
 
 // . ô thường, i ô băng, r ô cao su, n ô nứt
 export const ARENA = [
-  '.................',
-  '..ii....r....ii..',
-  '..i...........i..',
-  '.................',
-  '....r...i...r....',
-  '.................',
-  '..i...........i..',
-  '..ii....r....ii..',
-  '.................',
+  '...................',
+  '...................',
+  '..ii.....r.....ii..',
+  '..i.............i..',
+  '...................',
+  '.....r...i...r.....',
+  '...................',
+  '..i.............i..',
+  '..ii.....r.....ii..',
+  '...................',
+  '...................',
 ]
 export const COLS = ARENA[0]!.length
 export const ROWS = ARENA.length
@@ -189,12 +191,12 @@ const BIG_ARENA = [
 export type Mode = 'duel' | 'deathmatch'
 /** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. events: biến cố đầu diễn ra lúc nào, các lần sau cách nhau bao lâu. */
 export const MODES: Record<Mode, { events: { first: number; gap: readonly [number, number]; /** Từ giây này trở đi dồn dập hơn, hai biến cố có thể chồng nhau. */ rush?: { after: number; gap: readonly [number, number] }; /** Động đất làm mất nhiều nhất chừng này ô. */ holes: number }; tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
-  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1, muc: 1 }, cd: 1, events: { first: 6, gap: [8, 10], holes: 5 } },
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1, muc: 1 }, cd: 1, events: { first: 6, gap: [8, 10], holes: 7 } },
   deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2, muc: 1.5 }, cd: 0.6, events: { first: 15, gap: [15, 20], rush: { after: 120, gap: [4, 8] }, holes: 10 } },
 }
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5, n: 1 }
 /** Sàn ngẫu nhiên: mỗi loại ô có chừng này cặp đối xứng qua tâm. */
-export const LAYOUT: Record<Mode, Record<string, number>> = { duel: { i: 6, r: 3, n: 2 }, deathmatch: { i: 9, r: 5, n: 3 } }
+export const LAYOUT: Record<Mode, Record<string, number>> = { duel: { i: 8, r: 4, n: 3 }, deathmatch: { i: 9, r: 5, n: 3 } }
 /** Ô nứt: mỗi lần đáp cộng thêm chừng này phần, đủ full thì vỡ ngay dưới chân. */
 export const CRACK = { full: 6, load: { bong: 2, loxo: 3, ta: 6, muc: 2 } as Record<CharId, number> }
 /** Ô mất bao lâu thì mọc lại, giây. */

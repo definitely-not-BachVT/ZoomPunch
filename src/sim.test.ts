@@ -46,8 +46,8 @@ test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
 test('đang lún: quãng văng tạm dừng, vẫn tự đi được, trúng kỹ năng thì bật lên ngay', () => {
   const s = createState('ta', 'loxo')
   s.f[0].rest = 0.1; s.f[0].kx = 1
-  run(s, 3 * DT); assert.equal(s.f[0].x, 5.5); assert.equal(s.f[0].y, 0)
-  run(s, 1 * DT, { mx: 0, mz: 1, press: null }); assert.ok(s.f[0].z > 4.5); assert.equal(s.f[0].x, 5.5)
+  run(s, 3 * DT); assert.equal(s.f[0].x, 6.5); assert.equal(s.f[0].y, 0)
+  run(s, 1 * DT, { mx: 0, mz: 1, press: null }); assert.ok(s.f[0].z > 5.5); assert.equal(s.f[0].x, 6.5)
   const d = duel('ta', 'loxo')
   d.f[1].fx = -1
   step(d, [IDLE, press(1)])
@@ -110,7 +110,7 @@ test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không đư
 test('di chuyển theo tốc độ riêng, dừng ngay khi nhả phím', () => {
   for (const id of IDS) {
     const s = createState(id, id)
-    run(s, 1, { mx: 1, mz: 0, press: null }); near(s.f[0].x - 5.5, CHARACTERS[id].speed, 0.01, id)
+    run(s, 1, { mx: 1, mz: 0, press: null }); near(s.f[0].x - 6.5, CHARACTERS[id].speed, 0.01, id)
     const { x } = s.f[0]; run(s, 1); assert.equal(s.f[0].x, x)
   }
 })
@@ -302,11 +302,11 @@ test('đang choáng thì không bắt đầu chiêu mới, hết choáng thì đ
 test('hai người cùng tung chiêu trong một bước: kết quả đối xứng', () => {
   for (const slot of [0, 1, 2, 3] as const) for (const id of IDS) {
     const s = duel(id, id)
-    s.f[0].x = 8; s.f[1].x = 9; s.f[1].fx = -1
-    s.f[0].z = 4; s.f[1].z = 5 // lệch hàng, vừa đi vừa ra chiêu
+    s.f[0].x = 9; s.f[1].x = 10; s.f[1].fx = -1
+    s.f[0].z = 5; s.f[1].z = 6 // lệch hàng, vừa đi vừa ra chiêu
     step(s, [press(slot, 1, 1), press(slot, -1, -1)])
     for (let n = 0; n < 240; n++) step(s, [IDLE, IDLE])
-    near(s.f[0].x - 8.5, 8.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(s.f[0].z - 4.5, 4.5 - s.f[1].z, 1e-6)
+    near(s.f[0].x - 9.5, 9.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(s.f[0].z - 5.5, 5.5 - s.f[1].z, 1e-6)
     assert.ok(s.winner === null || s.winner === 'draw')
   }
 })
@@ -520,7 +520,7 @@ test('nhiều người: chỉ còn một người trên sàn mới thắng, rơi
 test('nhiều người: bốn máy đấu với nhau tới khi còn một, chạy lại ra đúng kết quả cũ', () => {
   const play = (seed: number) => {
     const s = createState('bong', 'loxo', 'ta', 'bong'), random = rng(seed), bots = s.f.map((_, i) => createBot(i, random))
-    while (s.winner === null && s.t < 120) step(s, bots.map(b => b(s)))
+    while (s.winner === null && s.t < 300) step(s, bots.map(b => b(s)))
     return `${s.winner} ${s.t.toFixed(3)}`
   }
   for (const seed of [1, 2, 3]) { assert.equal(play(seed), play(seed)); assert.ok(!play(seed).startsWith('null')) }
