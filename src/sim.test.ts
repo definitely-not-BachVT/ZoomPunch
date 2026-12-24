@@ -5,9 +5,9 @@ import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, paceOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
-const IDS: CharId[] = ['bong', 'loxo', 'ta']
-/** Các chiêu có đánh người: bỏ chiêu tự tăng tốc. */
-const attacks = (id: CharId): Slot[] => ([0, 1, 2, 3] as const).filter(slot => CHARACTERS[id].skills[slot].power > 0)
+const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc']
+/** Các chiêu tự đánh người: bỏ chiêu tự tăng tốc và chiêu cường hóa đánh thường. */
+const attacks = (id: CharId): Slot[] => ([0, 1, 2, 3] as const).filter(slot => CHARACTERS[id].skills[slot].power > 0 && CHARACTERS[id].skills[slot].kind !== 'empower')
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
 const near = (a: number, b: number, eps: number, msg?: string) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} khác ${b}`)
 function run(s: State, seconds: number, a: Input = IDLE, b: Input = IDLE): SimEvent[] {
@@ -34,7 +34,7 @@ test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng đ�
 })
 
 test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
-  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00]] as const) {
+  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00], ['muc', 5.14]] as const) {
     const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
     f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
     f.kx = 7 / c.m; f.launched = true
@@ -427,7 +427,7 @@ test('dự đoán knock out khớp với kết quả thật', () => {
     if (predicted) assert.ok(s.f[1].falling, `${id} ${v}`)
     count += Number(predicted)
   }
-  assert.ok(count > 0 && count < 42)
+  assert.ok(count > 0 && count < 14 * IDS.length)
 })
 
 test('choáng đúng giờ: 0,35 giây với kỹ năng, 0,6 giây với Ult; trúng lại thì tính lại từ đầu', () => {
@@ -465,7 +465,7 @@ function struck(by: CharId, slot: Slot, to: CharId, gap: number): State {
 }
 
 test('trúng thẳng Ult: ở giữa sàn thì còn cứu được, sát mép thì chắc chắn rơi', () => {
-  for (const by of IDS) for (const to of IDS) {
+  for (const by of IDS) if (attacks(by).includes(3)) for (const to of IDS) {
     assert.ok(!willFall(struck(by, 3, to, COLS / 2), 1), `${by} → ${to} giữa sàn`)
     assert.ok(willFall(struck(by, 3, to, 1.5), 1), `${by} → ${to} sát mép`)
   }

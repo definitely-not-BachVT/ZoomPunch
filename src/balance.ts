@@ -1,16 +1,19 @@
-// Cho máy đấu máy để đo cân bằng: `npm run balance`, thêm `-- --fixed` để đo trên sàn cố định, không biến cố; `-- --rhythm=0.8,0.4` để đặt phần cú đáp canh trúng nhịp của bên trước và bên sau
+// Cho máy đấu máy để đo cân bằng: `npm run balance`, thêm `-- --fixed` để đo trên sàn cố định, không biến cố; `-- --rhythm=0.8,0.4` để đặt phần cú đáp canh trúng nhịp của bên trước và bên sau; `-- --only=bong,muc --games=900` để đo riêng một cặp
 import { CHARACTERS, type CharId } from './data.ts'
 import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
 import { createMatch, step } from './sim.ts'
 
-const GAMES = 300
+const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1]
+const GAMES = Number(arg('games') ?? 300)
+const ONLY = arg('only')
 const LIMIT = 300 // giây
-const RHYTHM = (process.argv.find(a => a.startsWith('--rhythm='))?.slice(9) ?? '0.4,0.4').split(',').map(Number)
+const RHYTHM = (arg('rhythm') ?? '0.4,0.4').split(',').map(Number)
 const FIXED = process.argv.includes('--fixed')
 const IDS = Object.keys(CHARACTERS) as CharId[]
 
 for (const a of IDS) for (const b of IDS.slice(IDS.indexOf(a))) {
+  if (ONLY && ONLY !== `${a},${b}`) continue
   let wins = 0, draws = 0, unfinished = 0, byUlt = 0
   const times: number[] = []
   for (let g = 0; g < GAMES; g++) {

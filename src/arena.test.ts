@@ -139,7 +139,7 @@ test('động đất chọn ô: không quá số cho phép, không cắt rời s
 test('máy tự tránh hố và ô nứt: không ai đẩy thì hiếm khi tự rơi', () => {
   let fell = 0
   for (let seed = 1; seed <= 24; seed++) {
-    const s = createMatch('deathmatch', [IDS[seed % 3]!, 'bong'], seed), bot = createBot(0, rng(seed))
+    const s = createMatch('deathmatch', [IDS[seed % IDS.length]!, 'bong'], seed), bot = createBot(0, rng(seed))
     s.f[1].falling = true; s.f[1].y = -50 // chỉ còn một mình
     for (let n = 0; n < 60 / DT && !s.f[0].falling; n++) step(s, [{ ...bot(s), press: null }, IDLE])
     if (s.f[0].falling) fell++
@@ -179,7 +179,7 @@ test('tường chặn kỹ năng cơ bản, không chặn Ult; Ult phá tường
     return { hit, smashed, left: wallsOf(s.arena).length }
   }
   assert.equal(hits('bong', 1, false).hit, true); assert.equal(hits('bong', 1, true).hit, false)
-  for (const id of IDS) assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
+  for (const id of IDS) if (CHARACTERS[id].skills[3].kind !== 'empower') assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
 })
 
 test('tường mọc: 2 đến 4 khối, tránh hai hàng ngoài cùng; ai đứng đúng chỗ thì bị đẩy ra ngoài', () => {

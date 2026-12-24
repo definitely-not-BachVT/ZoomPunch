@@ -55,6 +55,7 @@ export const sound = {
     bong: () => { noise(0.09, 0.12, 900); tone(300, 380, 0.1, 0.05) },
     loxo: () => { tone(150, 520, 0.16, 0.13, 'triangle', 0.04); tone(480, 300, 0.12, 0.07, 'triangle', 0.18) },
     ta: () => { noise(0.14, 0.7, 240); tone(95, 38, 0.24, 0.5) },
+    muc: () => { noise(0.08, 0.2, 600); tone(240, 420, 0.12, 0.08) },
   },
   timed: (streak: number) => { const k = [1, 1, 1.19, 1.42][streak]!; tone(660 * k, 990 * k, 0.12, 0.16, 'triangle'); tone(990 * k, 1320 * k, 0.14, 0.12, 'triangle', 0.07) },
   offbeat: () => tone(220, 150, 0.12, 0.12, 'triangle'),

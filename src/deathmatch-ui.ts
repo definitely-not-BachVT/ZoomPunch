@@ -18,7 +18,7 @@ const LABEL: Record<Bonus, string> = {
 }
 /** Được nhiều khoản cùng lúc thì chữ lớn lấy khoản đứng trước. */
 const LOUDEST: Bonus[] = ['quad', 'triple', 'double', 'firstBlood', 'streak5', 'revenge', 'streak3', 'shutdown']
-const FACE: Record<CharId, string> = { bong: '#f9dc93', loxo: '#bfe3e6', ta: '#efb3a6' }
+const FACE: Record<CharId, string> = { bong: '#f9dc93', loxo: '#bfe3e6', ta: '#efb3a6', muc: '#ffd3e0' }
 
 export const face = (id: CharId) => `<img class="face" alt="" src="${assetUrl(`${id}-face`)}" style="background: ${FACE[id]}">`
 export const sign = (i: number, size: number) => `<svg class="sign" aria-hidden="true" width="${size}" height="${size}" viewBox="-1 -1 26 26" fill="${COLORS[i]}" stroke="#2b2a33" stroke-width="3" stroke-linejoin="round">${PEOPLE[i]!.shape}</svg>`

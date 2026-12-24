@@ -93,8 +93,8 @@ function start(next: 'menu' | 'play', session: Session | null = null, stay = fal
   const rest = IDS.filter(id => id !== settings.char)
   const dm = !online && settings.match === 'deathmatch'
   humans = next === 'menu' ? 0 : pads().length
-  // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
-  const foes = isDuo() ? [settings.char2] : dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
+  // Ba máy là ba nhân vật khác nhau, chọn ngẫu nhiên
+  const foes = isDuo() ? [settings.char2] : dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).slice(0, 3).map(o => o.id) : [pick(rest)]
   const seed = Math.floor(Math.random() * 2 ** 31)
   state = online ? seenBy(online.state, online.me) : createMatch(dm ? 'deathmatch' : 'duel', [settings.char, ...foes], settings.events ? seed : undefined)
   match = dm ? createDeathmatch(state.f.length) : null
@@ -186,7 +186,7 @@ function onEvent(e: SimEvent): void {
     if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!' }[f.char], f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!', muc: '' }[f.char], f.x, 2.4, f.z)
   else if (e.type === 'break' && audible) {
     sound.shatter()
     if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)

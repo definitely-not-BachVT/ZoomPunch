@@ -1,5 +1,5 @@
 // Mọi con số cân bằng nằm ở đây. Đơn vị: ô và giây.
-export type CharId = 'bong' | 'loxo' | 'ta'
+export type CharId = 'bong' | 'loxo' | 'ta' | 'muc'
 export type Slot = 0 | 1 | 2 | 3 // 0 đánh thường, 1 và 2 kỹ năng cơ bản, 3 Ult
 
 /** Đòn này làm gì người đang vận chiêu: không gì cả, ép tung ngay, hay hủy hẳn. */
@@ -8,9 +8,10 @@ export type Interrupt = 'none' | 'force' | 'cancel'
 /**
  * melee: vùng hình quạt trước mặt. line: đường thẳng. dash: lao tới, chạm ai thì trúng.
  * throw: tóm người gần nhất trước mặt, quăng ra sau lưng. leap: nhảy tới chỗ đã khóa. channel: hút rồi bung. spin: xoay búa rồi bổ xuống một dải.
- * punch: giữ để nén, thả ra là đấm thẳng. haste: tự tăng tốc.
+ * punch: giữ để nén, thả ra là đấm thẳng. haste: tự tăng tốc. toss: ném một vật bay thẳng, trúng người đầu tiên thì dừng.
+ * dance: nhảy lên ngọn đinh ba cắm phía trước rồi đáp xuống. empower: mấy đòn đánh thường tiếp theo lấy lực và tầm của chiêu này.
  */
-export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 'spin' | 'punch' | 'haste'
+export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 'spin' | 'punch' | 'haste' | 'toss' | 'dance' | 'empower'
 
 export type Skill = {
   id: string
@@ -27,7 +28,7 @@ export type Skill = {
   /** Góc hất lên, độ. */
   angle: number
   range: number
-  /** Nửa bề rộng (line, dash, spin, punch). */
+  /** Nửa bề rộng (line, dash, spin, punch, toss). */
   half?: number
   /** spin, punch: vùng trúng dài chừng này nếu thả ngay, giữ đủ lâu thì dài bằng range. */
   short?: number
@@ -39,7 +40,7 @@ export type Skill = {
   sweep?: { range: number; power: number; every: number }
   /** Hất sang bên thay vì tới trước. */
   sideways?: boolean
-  /** Tốc độ hút ở rìa (channel), ô/giây. */
+  /** Tốc độ hút ở rìa (channel) hoặc tốc độ bay (toss), ô/giây. */
   speed?: number
   /** Tốc độ hút ở tâm (channel). */
   core?: number
@@ -49,6 +50,10 @@ export type Skill = {
   recoil?: number
   /** Lực khi bung hoặc bổ, theo phần đã vận 0–1: thả phím sớm hay bị ép tung đều tính như nhau. Riêng từng chiêu. */
   early?: (done: number) => number
+  /** Riêng dance: cú đáp làm chậm người trong range chừng time giây, không đẩy. */
+  splash?: { range: number; time: number }
+  /** Riêng empower: cho mấy đòn, và để lâu quá chừng này giây thì mất. */
+  blows?: { count: number; time: number }
   self?: 'unstoppable' | 'heavy'
   /** Miễn đẩy bao nhiêu giây đầu; không có thì suốt lúc ra chiêu. */
   immune?: number
@@ -104,6 +109,16 @@ export const CHARACTERS: Record<CharId, Character> = {
       { id: 'hucvai', name: 'Húc vai', desc: 'Lao tới 2 ô, đẩy người trước mặt.', kind: 'dash', interrupt: 'force', cd: 3, windup: 0.3, active: 0.22, power: 2.9, angle: 0, range: 2, half: 0.75 },
       { id: 'sumo', name: 'Sumo', desc: 'Tóm đối thủ trước mặt, quăng qua đầu ra sau lưng.', kind: 'throw', interrupt: 'force', cd: 4, windup: 0.25, active: HIT, power: 3.5, angle: 45, range: 1.5 },
       { id: 'buaxoay', name: 'Búa Xoay', desc: 'Giữ phím để xoay búa, gạt người đứng sát ra. Thả ra là búa khổng lồ bổ xuống một dải rộng 3 ô. Xoay càng lâu (tối đa 3 giây) thì dải càng dài và đẩy càng mạnh. Bước ngang để né.', kind: 'spin', interrupt: 'force', cd: ULT_CD, power: 7.5, windup: 0.4, active: 3, angle: 15, range: 9, short: 4, half: 1.5, drop: 0.5, sweep: { range: 1.8, power: 0.7, every: 0.5 }, self: 'heavy', early: done => (5 + 2.5 * done) / 7.5 },
+    ],
+  },
+  muc: {
+    id: 'muc', name: 'Mực', tagline: 'Nhanh nhẹn, quăng đinh ba',
+    m: 0.98, h: 1.2, g: 20, mu: 0.65, speed: 2.4, dwell: 0.05, dent: 0.1, dust: 1,
+    skills: [
+      { id: 'damdinhba', name: 'Đâm đinh ba', desc: 'Đâm đinh ba tới trước.', kind: 'melee', interrupt: 'none', cd: 1 / 0.85, windup: 0.17, active: HIT, power: 0.5, angle: 0, range: 1.5 },
+      { id: 'quangdinhba', name: 'Quăng đinh ba', desc: 'Quăng đinh ba bay thẳng 6 ô, đẩy văng người đầu tiên trúng phải.', kind: 'toss', interrupt: 'force', cd: 4, windup: 0.25, active: HIT, power: 4, angle: 15, range: 6, half: 0.6, speed: 12 },
+      { id: 'tungtang', name: 'Tung tăng', desc: 'Cắm đinh ba xuống sàn rồi nhảy lên ngọn múa, 1 giây không ai chạm được. Đáp xuống thì làm chậm người đứng gần trong 1,5 giây.', kind: 'dance', interrupt: 'none', cd: 7, windup: 0, active: 1, power: 0, angle: 0, range: 2.5, splash: { range: 1.8, time: 1.5 }, self: 'unstoppable' },
+      { id: 'thuyquai', name: 'Đinh ba thủy quái', desc: 'Ba đòn đánh thường tiếp theo giật điện, đẩy văng rất xa. Đánh trượt vẫn mất lượt, để quá 8 giây thì hết.', kind: 'empower', interrupt: 'force', cd: ULT_CD, windup: 0.3, active: HIT, power: 4.5, angle: 20, range: 1.8, blows: { count: 3, time: 8 } },
     ],
   },
 }
@@ -172,14 +187,14 @@ const BIG_ARENA = [
 export type Mode = 'duel' | 'deathmatch'
 /** Luật riêng của từng chế độ. ring: đứng cách giữa sàn bao xa lúc vào trận; power: nhân lực K, L, Ult của từng nhân vật; cd: nhân thời gian hồi. events: biến cố đầu diễn ra lúc nào, các lần sau cách nhau bao lâu. */
 export const MODES: Record<Mode, { events: { first: number; gap: readonly [number, number]; /** Từ giây này trở đi dồn dập hơn, hai biến cố có thể chồng nhau. */ rush?: { after: number; gap: readonly [number, number] }; /** Động đất làm mất nhiều nhất chừng này ô. */ holes: number }; tiles: readonly string[]; cols: number; rows: number; ring: number; power: Record<CharId, number>; cd: number }> = {
-  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1 }, cd: 1, events: { first: 6, gap: [8, 10], holes: 5 } },
-  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2 }, cd: 0.6, events: { first: 15, gap: [15, 20], rush: { after: 120, gap: [4, 8] }, holes: 10 } },
+  duel: { tiles: ARENA, cols: COLS, rows: ROWS, ring: 3, power: { bong: 1, loxo: 1, ta: 1, muc: 1 }, cd: 1, events: { first: 6, gap: [8, 10], holes: 5 } },
+  deathmatch: { tiles: BIG_ARENA, cols: 21, rows: 13, ring: 4.5, power: { bong: 1.5, loxo: 1.5, ta: 2, muc: 1.5 }, cd: 0.6, events: { first: 15, gap: [15, 20], rush: { after: 120, gap: [4, 8] }, holes: 10 } },
 }
 export const GRIP: Record<string, number> = { '.': 1, i: 0.5, r: 1.5, n: 1 }
 /** Sàn ngẫu nhiên: mỗi loại ô có chừng này cặp đối xứng qua tâm. */
 export const LAYOUT: Record<Mode, Record<string, number>> = { duel: { i: 6, r: 3, n: 2 }, deathmatch: { i: 9, r: 5, n: 3 } }
 /** Ô nứt: mỗi lần đáp cộng thêm chừng này phần, đủ full thì vỡ ngay dưới chân. */
-export const CRACK = { full: 6, load: { bong: 2, loxo: 3, ta: 6 } as Record<CharId, number> }
+export const CRACK = { full: 6, load: { bong: 2, loxo: 3, ta: 6, muc: 2 } as Record<CharId, number> }
 /** Ô mất bao lâu thì mọc lại, giây. */
 export const REGROW = 8
 export type EventKind = 'wind' | 'quake' | 'wall' | 'storm'

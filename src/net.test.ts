@@ -5,7 +5,7 @@ import type { CharId, Slot } from './data.ts'
 import { hashOf, isPacket, MAX_GUESS, NONE, pack, seenBy, Session, unpack, type Bits, type Packet } from './net.ts'
 import { createMatch, step, type SimEvent, type State } from './sim.ts'
 
-const IDS: CharId[] = ['bong', 'loxo', 'ta']
+const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc']
 /** Người bấm lung tung: giữ một hướng và một chiêu một lúc rồi đổi. */
 function masher(seed: number): () => Bits {
   const random = rng(seed)
@@ -19,7 +19,7 @@ function masher(seed: number): () => Bits {
   }
 }
 const match = (seed: number): State => {
-  const s = createMatch('duel', [IDS[seed % 3]!, IDS[Math.floor(seed / 3) % 3]!], seed)
+  const s = createMatch('duel', [IDS[seed % 4]!, IDS[Math.floor(seed / 4) % 4]!], seed)
   for (const f of s.f) f.cds[3] = 0
   return s
 }
