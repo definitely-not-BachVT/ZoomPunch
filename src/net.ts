@@ -66,6 +66,14 @@ export function seenBy(s: State, me: 0 | 1): State {
   const winner = typeof s.winner === 'number' ? 1 - s.winner : s.winner
   return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), events: s.events.map(swap) }
 }
+/** Hai trận gần như một: cùng cấu trúc, cùng chữ, số chỉ lệch chút xíu do trình duyệt tính khác nhau. b tới từ máy khác, nên có thể là bất cứ thứ gì. */
+function close(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-3
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return a === b
+  const keys = Object.keys(a)
+  return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length
+    && keys.every(k => Object.hasOwn(b, k) && close((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
 const swap = (e: SimEvent): SimEvent => ({ ...e, who: 1 - e.who, ...('by' in e && { by: 1 - e.by }) })
 
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
@@ -85,6 +93,8 @@ export class Session {
   /** Trận ở bước gần nhất đã đủ phím của cả hai: thắng thua chỉ xét ở đây. */
   final: State
   frame = 0
+  /** Hai máy ra kết quả khác hẳn nhau: không đấu tiếp được. */
+  split = false
   /** Đang đứng chờ phím của đối thủ. */
   waiting = false
   readonly me: 0 | 1
@@ -189,7 +199,6 @@ export class Session {
     }
   }
 
-  // shortcut: chưa kiểm tra p.state, phải có trước khi nối mạng thật (bước 3)
   /** Nhận gói của đối thủ, gói hỏng thì bỏ, gói cũ hay trùng thì bỏ qua phần đã biết. */
   receive(p: unknown): void {
     if (!isPacket(p) || Math.abs(p.frame - this.frame) > FAR) return
@@ -202,12 +211,15 @@ export class Session {
       this.foe.push(bits)
       if (n < this.frame && this.used[n] !== bits) this.dirty = Math.min(this.dirty, n)
     }
-    if (p.state && p.check && this.me === 1) this.repair(p.state, p.check)
+    if (p.state && p.check && this.me === 1) this.repair(p.state, p.check.frame)
   }
 
-  /** Hai máy lệch nhau: lấy trận của chủ phòng ở bước đó rồi chạy lại tới hiện tại. */
-  private repair(state: State, { frame, hash }: { frame: number; hash: number }): void {
-    if (this.mine?.frame !== frame || this.mine.hash === hash) return // đã sửa rồi, hoặc đã sang lần so khác
+  /** Hai máy lệch nhau một chút: lấy trận của chủ phòng ở bước đó rồi chạy lại tới hiện tại. Lệch nhiều thì không tin, dừng trận. */
+  private repair(state: State, frame: number): void {
+    if (this.mine?.frame !== frame) return // đã sang lần so khác
+    if (!close(JSON.parse(JSON.stringify(this.mine.state)), state)) { this.split = true; return }
+    const hash = hashOf(state)
+    if (this.mine.hash === hash) return // đã sửa rồi
     state.arena.next ??= Infinity // JSON không ghi được vô cực
     this.mine = { frame, hash, state }
     this.saved.clear()

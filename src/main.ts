@@ -6,6 +6,7 @@ import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
 import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
 import { NONE, pack, seenBy, type Keys, type Session } from './net.ts'
+import { newKey, Room, type End } from './room.ts'
 import { View, ZOOM } from './render.ts'
 import { chargeOf, cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
@@ -42,6 +43,7 @@ if (settings.match === 'duo' && matchMedia('(pointer: coarse)').matches) setting
 
 /** Trận online đang chơi; null: không phải online. */
 let online: Session | null = null
+let room: Room | null = null
 const isDuo = () => !online && settings.match === 'duo'
 const pads = () => (isDuo() ? DUO : [SOLO])
 /** Người chơi này trên màn hình gọi là gì. */
@@ -84,6 +86,8 @@ let view: View
 
 function start(next: 'menu' | 'play', session: Session | null = null): void {
   mode = next
+  // Rời trận online hoặc vào trận khác thì rời phòng; trận nền ở màn hình chính chạy lại thì phòng chờ vẫn giữ
+  if (!session && (online || next === 'play')) { room?.leave(); room = null }
   online = session
   paused = false
   const rest = IDS.filter(id => id !== settings.char)
@@ -202,6 +206,12 @@ function score(m: Match): void {
   if (mode === 'play' && m.news.length) showNews(m.news)
 }
 
+/** Vào phòng online. onEnd: vì sao rời phòng. Giao diện phòng chờ làm ở bước 4, hiện chỉ gọi được từ bản dev. */
+function enter(code: string, me: 0 | 1, onEnd: (why: End) => void): Room {
+  room?.leave()
+  return room = new Room({ url: location.origin.replace('http', 'ws'), code, me, key: newKey(), build: import.meta.env.BUILD as string, onStart: s => start('play', s), onEnd })
+}
+
 /** Chạy trận online một bước; trả về false khi phải đứng chờ đối thủ. Hết trận vẫn chạy tiếp để máy kia chốt được kết quả. */
 function tickOnline(s: Session): boolean {
   const news = s.tick(mode === 'over' ? NONE : pack(readKeys(0)))
@@ -209,6 +219,7 @@ function tickOnline(s: Session): boolean {
   before = s.waiting ? state : seenBy(s.before, s.me)
   if (!s.waiting) spend(0)
   state.events.forEach(onEvent)
+  room?.pump()
   return !s.waiting
 }
 
@@ -605,7 +616,7 @@ try {
   view.resize(innerWidth, innerHeight)
   wire()
   start('menu')
-  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view, online: (s: Session) => start('play', s) } })
+  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view, online: (s: Session) => start('play', s), room: enter } })
   requestAnimationFrame(t => { last = t; frame(t) })
 } catch (error) {
   console.error(error)

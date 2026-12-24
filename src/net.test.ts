@@ -91,10 +91,25 @@ test('máy vào trước chờ máy vào sau, rồi hai máy chạy đều nhau'
 
 test('hai máy lệch nhau thì khách lấy lại trận của chủ phòng', () => {
   const { a, b } = play(7, 900, { lag: 4 }, (_, b, now) => {
-    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 0.3
+    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 1e-7
   })
   const [x, y] = at(a, b)
   assert.equal(hashOf(x), hashOf(y))
+  assert.equal(b.split, false)
+})
+
+test('trận chủ phòng gửi khác hẳn hoặc sai dạng thì khách không nhận', () => {
+  const { b } = play(7, 900, { lag: 4 }, (_, b, now) => {
+    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 0.3
+  })
+  assert.equal(b.split, true)
+  for (const spoil of [(s: State) => { s.f[0].char = '__proto__' as CharId }, (s: State) => { s.f.pop() }, (s: State) => { s.f[1].x = null as unknown as number }, (s: State) => { (s as unknown as { x: number }).x = 1 }, (s: State) => { s.arena.tiles = [] }]) {
+    const { a, b } = play(7, 300, { lag: 4 })
+    const state = JSON.parse(JSON.stringify(at(a, b)[0])) as State
+    spoil(state)
+    b.receive({ ...a.packet(), check: { frame: Math.round(state.t * 60), hash: 1 }, state })
+    assert.equal(b.split, true)
+  }
 })
 /** Lần so gần nhất mà cả hai máy cùng có. */
 function at(a: Session, b: Session): [State, State] {
