@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { rng } from './arena.ts'
 import type { CharId, Slot } from './data.ts'
-import { hashOf, MAX_GUESS, NONE, pack, Session, unpack, type Bits, type Packet } from './net.ts'
+import { hashOf, isPacket, MAX_GUESS, NONE, pack, seenBy, Session, unpack, type Bits, type Packet } from './net.ts'
 import { createMatch, step, type SimEvent, type State } from './sim.ts'
 
 const IDS: CharId[] = ['bong', 'loxo', 'ta']
@@ -117,4 +117,31 @@ test('chạy lại không phát lại tiếng: số lần báo khớp với tr�
       assert.ok(heard >= truth * 0.95 - 1 && heard <= truth * 1.2 + 3, `trận ${seed}, ${type}: phát ${heard}, thật ${truth}`)
     }
   }
+})
+
+test('khách nhìn trận: mình là số 0, đổi hai lần thì về như cũ', () => {
+  for (let seed = 0; seed < 6; seed++) {
+    const s = match(seed)
+    const hands = [masher(seed), masher(seed + 50)]
+    for (let n = 0; n < 900 && s.winner === null; n++) {
+      step(s, hands.map((hand, i) => unpack(hand(), s, i)))
+      const seen = seenBy(s, 1)
+      assert.equal(seen.f[0], s.f[1])
+      assert.deepEqual(seen.events.map(e => 1 - e.who), s.events.map(e => e.who))
+      assert.deepEqual(seenBy(seen, 1), s)
+      assert.equal(seenBy(s, 0), s)
+    }
+    if (typeof s.winner === 'number') assert.equal(seenBy(s, 1).winner, 1 - s.winner)
+  }
+})
+
+test('gói hỏng thì bỏ qua, không đổi gì trong trận', () => {
+  const s = new Session(match(1), 0)
+  const good = new Session(match(1), 1).packet()
+  assert.ok(isPacket(good))
+  const bad = [null, 5, {}, { ...good, bits: null }, { ...good, bits: [NONE, 1.5] }, { ...good, bits: [NONE | (7 << 14)] }, { ...good, bits: [127] }, { ...good, bits: [1 << 22] },
+    { ...good, bits: Array(1000).fill(NONE) }, { ...good, from: -1 }, { ...good, have: NaN }, { ...good, frame: 1e6 }, { ...good, lead: '1' }, { ...good, check: 3 }, { ...good, check: undefined }]
+  const was = JSON.stringify(s.packet())
+  for (const p of bad) s.receive(p)
+  assert.equal(JSON.stringify(s.packet()), was)
 })

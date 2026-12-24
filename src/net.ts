@@ -9,6 +9,8 @@ export const DELAY = 2
 export const MAX_GUESS = 12
 /** Cứ chừng này bước thì so kết quả hai máy một lần. */
 const CHECK = Math.round(1 / DT)
+/** Hai máy không bao giờ cách nhau tới chừng này bước; gói nào vượt quá là gói hỏng. */
+const FAR = 64
 /** Cùng một tiếng hay hiệu ứng mà cách nhau dưới chừng này bước là do chạy lại, không phát nữa. Mọi nhịp lặp trong luật đều dài hơn. */
 const ECHO = 10
 
@@ -56,6 +58,24 @@ export type Packet = {
   check: { frame: number; hash: number } | null
   /** Chủ phòng gửi khi hai máy lệch nhau: trận đúng ở bước check.frame. */
   state?: State
+}
+
+/** Trận dưới mắt người me: giao diện luôn coi người chơi là số 0, nên với khách thì đổi chỗ hai người. Chỉ để vẽ, đừng chạy tiếp từ đây. */
+export function seenBy(s: State, me: 0 | 1): State {
+  if (me === 0) return s
+  const winner = typeof s.winner === 'number' ? 1 - s.winner : s.winner
+  return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), events: s.events.map(swap) }
+}
+const swap = (e: SimEvent): SimEvent => ({ ...e, who: 1 - e.who, ...('by' in e && { by: 1 - e.by }) })
+
+const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
+const isBits = (v: unknown): boolean => whole(v) && v < 1 << 22 && (v & 127) <= 2 * FULL && ((v >> 7) & 127) <= 2 * FULL && ((v >> 14) & 7) <= 4
+/** Gói từ máy khác gửi tới có đúng dạng không: gói hỏng không được làm treo hay sập máy này. */
+export function isPacket(v: unknown): v is Packet {
+  const p = v as Packet | null
+  return typeof p === 'object' && p !== null && whole(p.from) && whole(p.have) && whole(p.frame) && Number.isSafeInteger(p.lead)
+    && Array.isArray(p.bits) && p.bits.length <= FAR && p.bits.every(isBits)
+    && (p.check === null || (typeof p.check === 'object' && whole(p.check.frame) && whole(p.check.hash)))
 }
 
 export class Session {
@@ -169,13 +189,15 @@ export class Session {
     }
   }
 
-  /** Nhận gói của đối thủ, gói cũ hay trùng thì bỏ qua phần đã biết. */
-  receive(p: Packet): void {
+  // shortcut: chưa kiểm tra p.state, phải có trước khi nối mạng thật (bước 3)
+  /** Nhận gói của đối thủ, gói hỏng thì bỏ, gói cũ hay trùng thì bỏ qua phần đã biết. */
+  receive(p: unknown): void {
+    if (!isPacket(p) || Math.abs(p.frame - this.frame) > FAR) return
     this.acked = Math.max(this.acked, Math.min(p.have, this.keys[this.me]!.length))
     this.theirLead = p.lead
     this.lead = this.frame - p.frame
     this.theirs = p.check
-    for (let n = this.foe.length; n >= p.from && n < p.from + p.bits.length; n++) {
+    for (let n = this.foe.length; n >= p.from && n < p.from + p.bits.length && n < this.frame + FAR; n++) {
       const bits = p.bits[n - p.from]!
       this.foe.push(bits)
       if (n < this.frame && this.used[n] !== bits) this.dirty = Math.min(this.dirty, n)
