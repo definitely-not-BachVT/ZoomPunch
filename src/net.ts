@@ -66,13 +66,15 @@ export function seenBy(s: State, me: 0 | 1): State {
   const winner = typeof s.winner === 'number' ? 1 - s.winner : s.winner
   return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), events: s.events.map(swap) }
 }
+/** Những số nguyên dùng để tra bảng hay đếm: phải bằng đúng, lệch một chút là hỏng trận. */
+const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows'])
 /** Hai trận gần như một: cùng cấu trúc, cùng chữ, số chỉ lệch chút xíu do trình duyệt tính khác nhau. b tới từ máy khác, nên có thể là bất cứ thứ gì. */
-function close(a: unknown, b: unknown): boolean {
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-3
+function close(a: unknown, b: unknown, name = ''): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return EXACT.has(name) ? a === b : Math.abs(a - b) < 1e-4
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return a === b
   const keys = Object.keys(a)
   return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length
-    && keys.every(k => Object.hasOwn(b, k) && close((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+    && keys.every(k => Object.hasOwn(b, k) && close((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], Array.isArray(a) ? name : k))
 }
 const swap = (e: SimEvent): SimEvent => ({ ...e, who: 1 - e.who, ...('by' in e && { by: 1 - e.by }) })
 
@@ -109,6 +111,8 @@ export class Session {
   private lead = 0
   private theirLead = 0
   private rested = 0
+  /** Bước vừa lấy trận của chủ phòng: mỗi lần so chỉ được sửa một lần, không thì nhích dần được. */
+  private repaired = -1
   private mine: { frame: number; hash: number; state: State } | null = null
   private theirs: Packet['check'] = null
   private readonly played = new Map<string, number>()
@@ -194,7 +198,7 @@ export class Session {
     const { mine, theirs } = this
     const split = this.me === 0 && mine && theirs && mine.frame === theirs.frame && mine.hash !== theirs.hash
     return {
-      from: this.acked, bits: this.keys[this.me]!.slice(this.acked), have: this.foe.length, frame: this.frame, lead: this.lead,
+      from: this.acked, bits: this.keys[this.me]!.slice(this.acked, this.acked + FAR), have: this.foe.length, frame: this.frame, lead: this.lead,
       check: mine && { frame: mine.frame, hash: mine.hash }, ...(split && { state: mine.state }),
     }
   }
@@ -216,10 +220,11 @@ export class Session {
 
   /** Hai máy lệch nhau một chút: lấy trận của chủ phòng ở bước đó rồi chạy lại tới hiện tại. Lệch nhiều thì không tin, dừng trận. */
   private repair(state: State, frame: number): void {
-    if (this.mine?.frame !== frame) return // đã sang lần so khác
+    if (this.mine?.frame !== frame || this.repaired === frame) return // đã sang lần so khác, hoặc đã sửa rồi
     if (!close(JSON.parse(JSON.stringify(this.mine.state)), state)) { this.split = true; return }
     const hash = hashOf(state)
-    if (this.mine.hash === hash) return // đã sửa rồi
+    if (this.mine.hash === hash) return
+    this.repaired = frame
     state.arena.next ??= Infinity // JSON không ghi được vô cực
     this.mine = { frame, hash, state }
     this.saved.clear()

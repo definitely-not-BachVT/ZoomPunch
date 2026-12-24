@@ -86,6 +86,45 @@ test('vắng quá lâu giữa trận: người vắng thua, người ở lại �
   assert.deepEqual([host.end, guest.end], ['left', 'lost'])
 })
 
+test('câu giờ bằng gói rỗng: vẫn tính là vắng', async () => {
+  const { host, guest } = await fight({ grace: 1000 })
+  await until(() => host.session!.frame > 20, 'trận chạy')
+  guest.awake = false
+  const empty = JSON.stringify({ n: 1, packet: { ...guest.session!.packet(), bits: [] } })
+  const spam = setInterval(() => { if (!guest.end) socket(guest.room).send(empty) }, 30)
+  await until(() => host.end, 'chủ phòng hết chờ', 3000)
+  clearInterval(spam)
+  assert.equal(host.end, 'left')
+  if (!guest.end) guest.leave()
+})
+
+test('mình chuyển thẻ rồi quay lại: không tự xử đối thủ thua', async () => {
+  const { host, guest } = await fight({ grace: 3000 })
+  await until(() => host.session!.frame > 20, 'trận chạy')
+  host.awake = false
+  await new Promise(r => setTimeout(r, 2000))
+  host.awake = true
+  const t = host.session!.final.t
+  await until(() => host.session!.final.t > t + 1.5, 'đấu tiếp')
+  assert.deepEqual([host.end, guest.end], [null, null])
+  host.leave(); guest.leave()
+})
+
+test('vắng một chút mà đối thủ báo mình thua: không tin', async () => {
+  const { host, guest } = await fight({ grace: 6000 })
+  await until(() => host.session!.frame > 20, 'trận chạy')
+  host.awake = false
+  await new Promise(r => setTimeout(r, 1500))
+  host.awake = true
+  socket(host.room).close()
+  await until(() => host.room.linked && host.room.here, 'nối lại', 3000)
+  socket(guest.room).send(JSON.stringify({ out: true }))
+  const t = host.session!.final.t
+  await until(() => host.session!.final.t > t + 0.5, 'đấu tiếp')
+  assert.equal(host.end, null)
+  host.leave(); guest.leave()
+})
+
 test('tự rời phòng: giữa trận thì trận dừng; ở phòng chờ thì người khác vào thế chỗ được', async () => {
   const a = await fight()
   a.guest.leave()

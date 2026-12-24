@@ -9,6 +9,8 @@ const GRACE = 10_000
 /** Hỏi máy chủ mà chừng này mili giây không thấy trả lời thì coi như đường truyền đã đứt. */
 const DEAD = 4000
 const RETRY = 500
+/** Trận ngừng chạy chừng này mili giây là do mình chuyển thẻ hay khóa màn hình. */
+const AWAY = 1000
 /** Ngoài trận thì được vắng lâu hơn: chủ phòng dùng điện thoại hay rời trang để gửi link. */
 const LOBBY = 600_000
 
@@ -54,8 +56,11 @@ export class Room {
   private theirs: Hello | null = null
   private down: number | null = Date.now()
   private asked = 0
-  private heard = 0
+  /** Lần cuối trận chạy được, tức là không phải đứng chờ đối thủ; và lần cuối chính máy này còn chơi. */
+  private moved = 0
   private ticked = 0
+  /** Lúc mình quay lại sau khi vắng đủ lâu để có thể bị xử thua. */
+  private back = 0
   private ticks = 0
   private readonly timer: ReturnType<typeof setInterval>
 
@@ -79,7 +84,10 @@ export class Room {
 
   /** Gọi sau mỗi bước của trận: cứ hai bước gửi một gói. Đường truyền đang nghẽn thì khỏi gửi, gói sau đã gồm cả gói này. */
   pump(): void {
-    this.ticked = Date.now()
+    const now = Date.now()
+    if (now - this.ticked > AWAY) this.returned(this.ticked)
+    this.ticked = now
+    if (this.session && !this.session.waiting) this.moved = now
     if (this.session?.split) { this.send({ split: true }); this.finish('split'); return }
     if (this.session && ++this.ticks % 2 === 0 && this.ws.bufferedAmount < 4096) this.send({ n: this.round, packet: this.session.packet() })
   }
@@ -92,9 +100,9 @@ export class Room {
     const ws = this.ws = new WebSocket(`${url}/room/${code}?me=${me}&key=${key}`)
     ws.onopen = () => {
       this.linked = true
+      this.returned(this.down ?? Date.now())
       this.down = null
       this.asked = 0
-      this.heard = Date.now()
       this.changed()
     }
     ws.onmessage = e => { if (ws === this.ws && typeof e.data === 'string') this.hear(e.data) }
@@ -104,6 +112,12 @@ export class Room {
       if (why) this.finish(why)
       else this.dropped()
     }
+  }
+
+  /** Mình vừa vắng mặt từ lúc since, nên tính giờ chờ đối thủ lại từ đầu. */
+  private returned(since: number): void {
+    this.moved = Date.now()
+    if (this.moved - since > this.grace / 2) this.back = this.moved
   }
 
   /** Đường truyền của mình vừa đứt: thử nối lại. */
@@ -139,11 +153,11 @@ export class Room {
     let m: Record<string, unknown>
     try { m = JSON.parse(text) as Record<string, unknown> } catch { return }
     const now = Date.now()
-    if (m.n === this.round && this.session) { this.heard = now; this.session.receive(m.packet) }
+    if (m.n === this.round && this.session) this.session.receive(m.packet)
     else if (m.hello) this.greet(m.hello)
     else if (m.split && this.playing) this.finish('split')
     // Chỉ nhận là mình thua khi đúng là mình vừa vắng lâu
-    else if (m.out && this.playing && Math.max(now - this.ticked, now - this.heard) > this.grace / 2) this.finish('lost')
+    else if (m.out && this.playing && (now - this.ticked > this.grace / 2 || now - this.back < this.grace)) this.finish('lost')
   }
 
   private greet(v: unknown): void {
@@ -167,7 +181,8 @@ export class Room {
     const [host, guest] = this.opts.me ? [theirs, mine] : [mine, theirs]
     this.theirs = null // giữ lại mine, để gửi lại nếu đối thủ mất mạng đúng lúc này
     this.round++
-    this.heard = this.ticked = Date.now()
+    this.moved = this.ticked = Date.now()
+    this.back = 0
     this.session = new Session(createMatch('duel', [host.char, guest.char], host.seed ?? undefined), this.opts.me)
     this.opts.onStart(this.session)
   }
@@ -177,6 +192,7 @@ export class Room {
     if (this.down !== null) { if (now - this.down > (this.playing ? this.grace : LOBBY)) this.finish('lost'); return }
     if (this.ws.readyState !== WebSocket.OPEN || (this.asked && now - this.asked > DEAD)) { // không đợi onclose: đường đứt ngầm có khi vài phút mới báo
       const dead = this.ws
+      this.down = this.asked || now
       this.asked = 0
       this.dropped()
       dead.onclose = null
@@ -184,7 +200,8 @@ export class Room {
       return
     }
     if (!this.asked) { this.asked = now; this.ws.send('ping') }
-    if (this.playing && now - this.heard > this.grace) { this.send({ out: true }); this.finish('left') }
+    // Chỉ trách đối thủ khi mình vẫn đang chơi mà phải đứng chờ. Gói rỗng không kéo dài được thời gian
+    if (this.playing && now - this.ticked < AWAY && now - this.moved > this.grace) { this.send({ out: true }); this.finish('left') }
   }
 
   private send(message: object): void { if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message)) }
