@@ -5,6 +5,7 @@ import { CHARACTERS, EVENTS, MODES, WARN, type CharId, type Mode, type Slot } fr
 import { advance, createDeathmatch, ranking, type Match } from './deathmatch.ts'
 import { face, PEOPLE, pointsHtml, rankingHtml, resetScreen, showNews, sign, updateScreen } from './deathmatch-ui.ts'
 import { ICONS } from './icons.ts'
+import { NONE, pack, seenBy, type Keys, type Session } from './net.ts'
 import { View, ZOOM } from './render.ts'
 import { chargeOf, cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
@@ -39,10 +40,12 @@ if (settings.match !== 'duo' && !Object.hasOwn(MODES, settings.match)) settings.
 // Máy mà ngón tay là cách bấm chính thì không có bàn phím chung cho hai người
 if (settings.match === 'duo' && matchMedia('(pointer: coarse)').matches) settings.match = 'duel'
 
-const isDuo = () => settings.match === 'duo'
+/** Trận online đang chơi; null: không phải online. */
+let online: Session | null = null
+const isDuo = () => !online && settings.match === 'duo'
 const pads = () => (isDuo() ? DUO : [SOLO])
 /** Người chơi này trên màn hình gọi là gì. */
-const called = (i: number) => (isDuo() ? `P${i + 1}` : i ? 'Máy' : 'Bạn')
+const called = (i: number) => (isDuo() ? `P${i + 1}` : !i ? 'Bạn' : online ? 'Đối thủ' : 'Máy')
 
 function applySettings(): void {
   view.zoom = mode === 'menu' ? (match ? 0.85 : 1) : settings.zoom
@@ -79,20 +82,21 @@ const stick = { mx: 0, mz: 0 }
 const letGo = () => { for (const h of hands) { h.held.clear(); h.hold.clear() }; stick.mx = stick.mz = 0 }
 let view: View
 
-function start(next: 'menu' | 'play'): void {
+function start(next: 'menu' | 'play', session: Session | null = null): void {
   mode = next
+  online = session
   paused = false
   const rest = IDS.filter(id => id !== settings.char)
-  const dm = settings.match === 'deathmatch'
+  const dm = !online && settings.match === 'deathmatch'
   humans = next === 'menu' ? 0 : pads().length
   // Ba máy là đủ ba nhân vật, thứ tự ngẫu nhiên
   const foes = isDuo() ? [settings.char2] : dm ? IDS.map(id => ({ id, k: Math.random() })).sort((a, b) => a.k - b.k).map(o => o.id) : [pick(rest)]
   const seed = Math.floor(Math.random() * 2 ** 31)
-  state = createMatch(dm ? 'deathmatch' : 'duel', [settings.char, ...foes], settings.events ? seed : undefined)
+  state = online ? seenBy(online.state, online.me) : createMatch(dm ? 'deathmatch' : 'duel', [settings.char, ...foes], settings.events ? seed : undefined)
   match = dm ? createDeathmatch(state.f.length) : null
   before = structuredClone(state)
   const random = rng(seed)
-  bots = state.f.map((_, i) => (i < humans ? null : createBot(i, random)))
+  bots = state.f.map((_, i) => (i < humans || online ? null : createBot(i, random)))
   clock = 0
   overFor = 0
   warned = -9
@@ -114,17 +118,24 @@ function start(next: 'menu' | 'play'): void {
   applySettings()
 }
 
-function readInput(i: number): Input {
+/** Phím người này đang bấm. Phím bấm nhanh còn nằm chờ tới khi gọi spend. */
+function readKeys(i: number): Keys {
   const h = hands[i]!
   const { moves } = pads()[i]!
   let mx = 0
   let mz = 0
   for (const code of h.held) { mx += moves[code]![0]; mz += moves[code]![1] }
   if (i === 0) { mx += stick.mx; mz += stick.mz }
-  const input = { mx, mz, press: h.queued, jump: h.jump, hold: h.hold.has(state.f[i]!.act?.slot ?? 0) }
-  h.queued = null
-  h.jump = false
-  return input
+  return { mx, mz, press: h.queued, jump: h.jump, hold: h.hold }
+}
+function spend(i: number): void {
+  hands[i]!.queued = null
+  hands[i]!.jump = false
+}
+function readInput(i: number): Input {
+  const keys = readKeys(i)
+  spend(i)
+  return { ...keys, hold: keys.hold.has(state.f[i]!.act?.slot ?? 0) }
 }
 
 /** Deathmatch: chỉ nghe tiếng của người ở gần, kẻo bốn người nảy cùng lúc thì ồn. */
@@ -191,10 +202,23 @@ function score(m: Match): void {
   if (mode === 'play' && m.news.length) showNews(m.news)
 }
 
-function tick(): void {
-  before = structuredClone(state)
-  step(state, bots.map((bot, i) => (mode === 'over' ? IDLE : bot ? bot(state) : readInput(i))))
+/** Chạy trận online một bước; trả về false khi phải đứng chờ đối thủ. Hết trận vẫn chạy tiếp để máy kia chốt được kết quả. */
+function tickOnline(s: Session): boolean {
+  const news = s.tick(mode === 'over' ? NONE : pack(readKeys(0)))
+  state = seenBy({ ...s.state, events: news }, s.me)
+  before = s.waiting ? state : seenBy(s.before, s.me)
+  if (!s.waiting) spend(0)
   state.events.forEach(onEvent)
+  return !s.waiting
+}
+
+function tick(): void {
+  if (online) { if (!tickOnline(online)) return }
+  else {
+    before = structuredClone(state)
+    step(state, bots.map((bot, i) => (mode === 'over' ? IDLE : bot ? bot(state) : readInput(i))))
+    state.events.forEach(onEvent)
+  }
   if (match) score(match)
   if (mode === 'menu') { if ((state.winner !== null || match?.over) && (overFor += DT) > 1.6) start('menu'); return }
   for (const [i, f] of state.f.entries()) if (isChanneling(f) && near(i)) { // tiếng hút gió, búa vù vù hoặc lò xo nén, dồn dập dần
@@ -224,7 +248,8 @@ function tick(): void {
       break
     }
   }
-  if (mode === 'play' && (state.winner !== null || match?.over)) mode = 'over'
+  // Online thì chỉ tin kết quả đã chốt, vì trận đang vẽ có thể còn phần đoán
+  if (mode === 'play' && ((online?.final ?? state).winner !== null || match?.over)) mode = 'over'
   if (mode === 'over') {
     const was = overFor
     overFor += DT
@@ -257,7 +282,7 @@ function showWinner(): void {
   const [title, text] = winner === 'draw' ? ['Hòa!', 'Cả hai rơi cùng lúc.']
     : isDuo() ? [`${called(winner!)} thắng!`, `${called(1 - winner!)} đã rơi khỏi sàn.`]
     : winner === 0 ? ['Bạn thắng!', `${CHARACTERS[foe.char].name} đã rơi khỏi sàn.`]
-    : ['Máy thắng!', `${CHARACTERS[me.char].name} đã rơi khỏi sàn.`]
+    : [`${called(1)} thắng!`, `${CHARACTERS[me.char].name} đã rơi khỏi sàn.`]
   $('result-title').textContent = title
   $('result-text').textContent = `${text} Trận dài ${Math.round(state.t)} giây.`
   if (winner === 0 || (isDuo() && winner !== 'draw')) sound.win()
@@ -393,12 +418,12 @@ function setZoom(z: number): void {
 
 function openSettings(): void {
   if (mode === 'over') return
-  paused = mode === 'play'
+  paused = mode === 'play' && !online // online thì đối thủ vẫn đang chơi, không dừng được
   letGo()
   $('keys').innerHTML = keysHtml()
   $('settings-title').textContent = paused ? 'Tạm dừng' : 'Cài đặt'
   $('resume').textContent = paused ? 'Chơi tiếp' : 'Xong'
-  $('quit').hidden = !paused
+  $('quit').hidden = mode !== 'play'
   const d = $<HTMLDialogElement>('settings')
   if (!d.open) d.showModal()
 }
@@ -526,7 +551,7 @@ function wire(): void {
 
   // Dùng mã phím vật lý, nên bộ gõ tiếng Việt không làm hỏng W A S D
   addEventListener('keydown', e => {
-    if (mode !== 'play' || paused || e.ctrlKey || e.metaKey || e.altKey) return
+    if (mode !== 'play' || $<HTMLDialogElement>('settings').open || e.ctrlKey || e.metaKey || e.altKey) return
     if (e.code === 'Escape') { e.preventDefault(); openSettings(); return }
     pads().forEach((p, i) => {
       const h = hands[i]!
@@ -545,7 +570,7 @@ function wire(): void {
   addEventListener('keyup', e => pads().forEach((p, i) => { hands[i]!.held.delete(e.code); const slot = p.skills[e.code]; if (slot !== undefined) hands[i]!.hold.delete(slot) }))
   addEventListener('blur', letGo)
   wireStick()
-  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') openSettings() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play' && !online) openSettings() })
   $('stage').addEventListener('wheel', e => { e.preventDefault(); if (mode !== 'menu') setZoom(settings.zoom * Math.exp(-e.deltaY * 0.0012)) }, { passive: false })
   addEventListener('resize', () => view.resize(innerWidth, innerHeight))
 }
@@ -580,7 +605,7 @@ try {
   view.resize(innerWidth, innerHeight)
   wire()
   start('menu')
-  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view } })
+  if (import.meta.env.DEV) Object.assign(window, { pp: { get state() { return state }, get mode() { return mode }, get paused() { return paused }, get match() { return match }, view, online: (s: Session) => start('play', s) } })
   requestAnimationFrame(t => { last = t; frame(t) })
 } catch (error) {
   console.error(error)
