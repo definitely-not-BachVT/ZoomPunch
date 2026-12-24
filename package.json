@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "typecheck": "tsc && wrangler types server/worker-configuration.d.ts && tsc -p server",
     "server": "wrangler dev",
+    "deploy": "npm run typecheck && npm test && npm run build && wrangler deploy",
     "test": "node --test \"src/**/*.test.ts\" \"server/**/*.test.ts\"",
     "balance": "node src/balance.ts"
   },

@@ -140,13 +140,16 @@ export function createLobby(game: Game) {
   function render(): void {
     if (!room || room.ended) return
     if (shown !== 'lobby') return renderResult()
-    const { linked, here, mineReady, theirsReady, theirChar } = room
+    const { linked, here, mineReady, theirsReady, theirChar, stuck } = room
     const host = seat!.me === 0
     const inviting = host && !theirChar
     $('lobby-title').textContent = inviting ? 'Mời bạn vào phòng' : !host && !linked && !theirChar ? 'Đang vào phòng…' : 'Phòng chờ'
     $('lobby-code').innerHTML = [...seat!.code].map(c => `<b>${c}</b>`).join('')
     $('lobby-code').setAttribute('aria-label', `Mã phòng ${[...seat!.code].join(' ')}`)
-    $('lobby-help').hidden = !inviting
+    $('lobby-help').hidden = !inviting || stuck
+    const error = stuck ? 'Không vào được máy chủ online. Có thể mạng của bạn đang yếu, hoặc máy chủ đã hết lượt chơi hôm nay. Game vẫn đang thử lại.' : ''
+    if ($('lobby-error').textContent !== error) $('lobby-error').textContent = error
+    $('lobby-error').hidden = !stuck
     const html = seatHtml('Bạn', game.char, '', !linked ? 'Đang nối mạng…' : mineReady ? 'Sẵn sàng' : 'Chưa sẵn sàng', linked && mineReady)
       + '<div class="vs" aria-hidden="true">VS</div>'
       + seatHtml('Đối thủ', theirChar, host ? 'Chờ bạn của bạn vào' : 'Chờ chủ phòng quay lại', !here ? 'Đang mất mạng' : theirsReady ? 'Sẵn sàng' : 'Chưa sẵn sàng', here && theirsReady)
@@ -156,6 +159,7 @@ export function createLobby(game: Game) {
     pick.disabled = mineReady
     pick.querySelector<HTMLInputElement>(`[value=${game.char}]`)!.checked = true
     $('share').hidden = !inviting
+    $<HTMLButtonElement>('share').disabled = !linked // phòng chưa có thật thì đừng gửi link
     const ready = $<HTMLButtonElement>('ready')
     ready.hidden = inviting
     ready.disabled = mineReady || !here
