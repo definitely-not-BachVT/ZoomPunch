@@ -1,7 +1,7 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
-import { blocked, hidden, isSafe, tileAt, windOf, type Arena } from './arena.ts'
+import { blocked, EIGHTHS, hidden, isSafe, tileAt, windOf, type Arena } from './arena.ts'
 import { CHARACTERS, MODES, type Mode, type Slot } from './data.ts'
-import { escapes, falls, isChanneling, landIn, laneOf, paceOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { escapes, falls, isChanneling, landIn, laneOf, paceOf, perchOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
@@ -102,6 +102,18 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
     const far = Math.hypot(o.x - f.x, o.z - f.z)
     const t = isChanneling(f) ? f.act!.t : 0
     const hold = aiming ? !(aimed(f, o) && (t > patience || o.act === 1 || o.act === 2)) : !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
+    const perch = perchOf(f)
+    if (perch) { // đang múa: chọn chỗ đáp an toàn gần đối thủ nhất
+      const { side } = skillOf(f, f.act!.slot)
+      let best = Infinity
+      for (const [dx, dz] of [[0, 0] as const, ...EIGHTHS]) {
+        const x = perch.x + dx * side!
+        const z = perch.z + dz * side!
+        const d = Math.hypot(o.x - x, o.z - z)
+        if (d < best && isSafe(s.arena, x, z, f.char)) { best = d; mx = dx; mz = dz }
+      }
+      return { mx, mz, press: null, jump: tap, hold }
+    }
     if (--think > 0) return { mx, mz, press: null, jump: tap, hold }
     think = 6 + Math.floor(random() * 9)
 

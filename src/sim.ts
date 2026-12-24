@@ -64,8 +64,9 @@ export type Fighter = {
   /** Vừa hồi sinh: miễn đẩy chừng này giây nữa, mất ngay khi ra chiêu. */
   shield: number
   heavy: number
-  /** Còn bị chậm bao lâu vì trúng đánh thường. */
+  /** Còn bị chậm bao lâu vì trúng đánh thường hoặc cú đáp Tung tăng, và lúc đó còn đi được mấy phần. */
   slow: number
+  slowTo: number
   /** Số kỹ năng đã trúng liên tiếp trong lần văng này. */
   combo: number
   /** Còn chạy nhanh chừng này giây. */
@@ -133,7 +134,7 @@ export const chargeOf = (skill: Skill, act: Act): number => (act.phase === 'acti
 export const laneOf = (skill: Skill, act: Act): number => skill.short! + (skill.range - skill.short!) * chargeOf(skill, act)
 /** Tốc độ đi lúc này, tính cả mọi hiệu ứng. */
 export const paceOf = (f: Fighter): number =>
-  CHARACTERS[f.char].speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.haste > 0 ? HASTE.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)
+  CHARACTERS[f.char].speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.haste > 0 ? HASTE.speed : 1) * (f.slow > 0 ? f.slowTo : 1) * (f.launched ? DRIFT : 1)
 /** Một nhịp nảy: thời gian bay cộng thời gian lún. */
 export const bounceTime = (id: CharId): number => Math.sqrt((8 * CHARACTERS[id].h) / CHARACTERS[id].g) + CHARACTERS[id].dwell
 export const massOf = (f: Fighter): number => CHARACTERS[f.char].m * (f.heavy > 0 ? HEAVY.m : 1)
@@ -157,7 +158,7 @@ export function createFighter(char: CharId, x: number, z: number, fx: number): F
     char, x, y: 0, z, vy: bounceSpeed(char), rest: 0, since: 9, tap: null, boost: false, streak: 0, kx: 0, kz: 0, fx, fz: 0, turn: 0,
     launched: false, stun: 0, falling: false,
     cds: [0, 0, 0, CHARACTERS[char].skills[3].cd], // Ult phải chờ hồi ngay từ đầu trận
-    act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, combo: 0, haste: 0, zaps: 0, zapFor: 0,
+    act: null, buf: null, unstoppable: 0, shield: 0, heavy: 0, slow: 0, slowTo: SLOW.speed, combo: 0, haste: 0, zaps: 0, zapFor: 0,
   }
 }
 
@@ -202,6 +203,7 @@ function control(s: State, i: number, input: Input): void {
   f.shield = Math.max(0, f.shield - DT)
   f.heavy = Math.max(0, f.heavy - DT)
   f.slow = Math.max(0, f.slow - DT)
+  if (!f.slow) f.slowTo = SLOW.speed
   f.haste = Math.max(0, f.haste - DT)
   f.zapFor = Math.max(0, f.zapFor - DT)
   if (!f.zapFor) f.zaps = 0
@@ -322,9 +324,12 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
     f.rest = 0
     const t = act.t + DT
     const k = Math.min(1, t / PERCH.up)
-    const down = Math.max(0, (t - PERCH.down) / (skill!.active - PERCH.down))
-    f.x = act.x0 + act.dx * skill!.range * k
-    f.z = act.z0 + act.dz * skill!.range * k
+    const off = skill!.active - PERCH.down
+    const down = Math.max(0, (t - off) / PERCH.down)
+    // Chọn chỗ đáp bằng phím đang giữ, tới lúc rời ngọn thì khóa
+    if (t <= off + 1e-9) [act.tx, act.tz] = input.mx || input.mz ? [f.fx, f.fz] : [0, 0]
+    f.x = act.x0 + act.dx * skill!.range * k + act.tx * skill!.side! * down
+    f.z = act.z0 + act.dz * skill!.range * k + act.tz * skill!.side! * down
     f.y = Math.max(0, (act.y0 + (PERCH.y - act.y0) * k + PERCH.y * k * (1 - k)) * (1 - down * down))
     return
   }
@@ -400,14 +405,21 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
   }
 }
 
-/** Tung tăng: lên tới ngọn đinh ba (cao y ô) lúc up giây, rời ngọn lúc down giây. */
-const PERCH = { y: 1.75, up: 0.3, down: 0.8 }
-/** Đang nhảy múa thì sẽ đáp đúng chỗ cắm đinh ba này. */
+/** Tung tăng: lên tới ngọn đinh ba (cao y ô) lúc up giây, down giây cuối là nhảy xuống. */
+const PERCH = { y: 1.75, up: 0.3, down: 0.3 }
+/** Đang nhảy múa thì đây là chỗ cắm đinh ba. */
 export function perchOf(f: Fighter): { x: number; z: number } | null {
   const act = f.act
   if (act?.phase !== 'active') return null
   const { kind, range } = skillOf(f, act.slot)
   return kind === 'dance' ? { x: act.x0 + act.dx * range, z: act.z0 + act.dz * range } : null
+}
+/** Đang nhảy múa thì sẽ đáp ở đây: chỗ cắm, lệch theo hướng đang chọn. */
+export function landingOf(f: Fighter): { x: number; z: number } | null {
+  const perch = perchOf(f)
+  if (!perch) return null
+  const { side } = skillOf(f, f.act!.slot)
+  return { x: perch.x + f.act!.tx * side!, z: perch.z + f.act!.tz * side! }
 }
 /** Nửa bề ngang của người khi chạm tường. */
 const BODY = 0.3
@@ -453,7 +465,10 @@ function runAct(s: State, i: number, hold: boolean, hits: Hit[]): void {
     if (skill.kind === 'haste') f.haste = HASTE.time
     if (skill.kind === 'toss') s.darts.push({ owner: i, x: f.x, z: f.z, dx: act.dx, dz: act.dz, left: skill.range, timed: act.timed })
     if (skill.kind === 'empower') { f.zaps = skill.blows!.count; f.zapFor = skill.blows!.time }
-    if (skill.kind === 'dance') Object.assign(f, { kx: 0, kz: 0, launched: false, slow: 0 }) // bám vào đinh ba nên thôi văng
+    if (skill.kind === 'dance') {
+      Object.assign(f, { kx: 0, kz: 0, launched: false, slow: 0 }) // bám vào đinh ba nên thôi văng
+      act.tx = act.tz = 0
+    }
     if (act.zap) breakWalls(s, i, (x, z) => inFront(x - f.x, z - f.z, act, skill.range))
     if (skill.kind !== 'leap' && skill.kind !== 'dance' && !isChanneling(f)) strike(s, i, act) // các loại này tự báo lúc giáng, bung, bổ
   }
@@ -540,11 +555,13 @@ function strike(s: State, i: number, act: Act): void {
 /** Cú đáp của Tung tăng: làm chậm mọi người đứng gần, không đẩy. */
 function splash(s: State, i: number): void {
   const f = s.f[i]!
-  const { range, time } = skillOf(f, f.act!.slot).splash!
+  const { range, time, speed } = skillOf(f, f.act!.slot).splash!
   strike(s, i, f.act!)
   for (const n of foesOf(s, i)) {
     const o = s.f[n]!
-    if (dist(o.x - f.x, o.z - f.z) <= range && !isImmune(o)) o.slow = Math.max(o.slow, time)
+    if (dist(o.x - f.x, o.z - f.z) > range || isImmune(o)) continue
+    o.slow = Math.max(o.slow, time)
+    o.slowTo = speed
   }
 }
 
@@ -659,6 +676,8 @@ function runDarts(s: State, hits: Hit[]): void {
     }
     const x = d.x + d.dx * reach
     const z = d.z + d.dz * reach
+    const { cols, rows } = MODES[s.mode]
+    if (x < -1 || z < -1 || x > cols + 1 || z > rows + 1) return false // bay khỏi sàn thì thôi
     if (blocked(s.arena, d.x, d.z, x, z)) {
       s.events.push({ type: 'stick', who: d.owner, x: d.x, z: d.z, dx: d.dx, dz: d.dz })
       return false

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EVENTS, STUN, type CharId, type Slot } from './data.ts'
+import { CHARACTERS, EVENTS, SLOW, STUN, type CharId, type Slot } from './data.ts'
 import { rng, wallsOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { advance, createDeathmatch } from './deathmatch.ts'
-import { createMatch, createState, DT, falls, IDLE, perchOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { createMatch, createState, DT, falls, IDLE, landingOf, perchOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} khác ${b}`)
@@ -30,8 +30,9 @@ test('Quăng đinh ba: bay mất thời gian, đẩy văng người trúng, rồ
   assert.equal(hits(run(s, 1)).length, 0)
 })
 
-test('Quăng đinh ba: hết tầm 6 ô thì thôi; bước ngang trong lúc nó bay thì né được', () => {
-  const far = duel(7); step(far, [press(1), IDLE]); assert.equal(hits(run(far, 1.5)).length, 0); assert.equal(far.darts.length, 0)
+test('Quăng đinh ba: bay hết sàn mới thôi, nhanh 18 ô/giây; bước ngang trong lúc nó bay thì né được', () => {
+  const far = duel(9.5); far.f[0].x = 1; far.f[1].x = 16; step(far, [press(1), IDLE]); assert.equal(hits(run(far, 1.2)).length, 1)
+  const miss = duel(5); miss.f[1].z = 7.5; step(miss, [press(1), IDLE]); run(miss, 1); assert.equal(miss.darts.length, 0) // bay khỏi mép sàn thì mất
   const s = duel(5.5); step(s, [press(1), IDLE]); assert.equal(hits(run(s, 1, IDLE, { ...IDLE, mz: 1 })).length, 0)
 })
 
@@ -53,52 +54,60 @@ test('Quăng đinh ba: gặp tường thì cắm lại, không xuyên qua', () =
   const e = run(s, 1); assert.equal(hits(e).length, 0); assert.equal(e.filter(v => v.type === 'stick').length, 1); assert.equal(wallsOf(s.arena).length, 1)
 })
 
-test('Tung tăng: đúng 1 giây, dời đúng 2,5 ô, lái cũng không đổi chỗ đáp', () => {
-  for (const [mx, mz] of [[0, 0], [-1, 0], [0, 1]] as const) {
+test('Tung tăng: đúng 1,5 giây; đáp cạnh đinh ba 1,5 ô theo phím đang giữ, nhả phím thì đáp tại chỗ', () => {
+  for (const [mx, mz, x, z] of [[0, 0, 9, 4.5], [-1, 0, 7.5, 4.5], [0, 1, 9, 6], [1, 0, 10.5, 4.5]] as const) {
     const s = duel(9); step(s, [press(2), IDLE]); let t = DT
     assert.deepEqual(perchOf(s.f[0]), { x: 9, z: 4.5 }) // chỗ đáp vẽ trên sàn
     for (; s.f[0].act; t += DT) step(s, [{ ...IDLE, mx, mz }, IDLE])
-    near(t, 1, 2 * DT); near(s.f[0].x, 9, 1e-9); near(s.f[0].z, 4.5, 1e-9); assert.equal(s.f[0].y, 0)
+    near(t, 1.5, 2 * DT); near(s.f[0].x, x, 1e-9); near(s.f[0].z, z, 1e-9); assert.equal(s.f[0].y, 0)
   }
 })
 
-test('Tung tăng: trọn 1 giây không bị đẩy, choáng, làm chậm hay gió thổi; ngay sau đó thì bị lại', () => {
-  for (const at of [0, 0.3, 0.6, 0.95, 1.1]) for (const slot of [0, 1] as const) {
+test('Tung tăng: rời ngọn đinh ba rồi thì đổi phím không đổi chỗ đáp', () => {
+  const s = duel(9); step(s, [press(2), IDLE]); run(s, 1.25, { ...IDLE, mz: 1 })
+  assert.deepEqual(landingOf(s.f[0]), { x: 9, z: 6 })
+  run(s, 0.25, { ...IDLE, mz: -1 }); near(s.f[0].z, 6, 1e-9)
+})
+
+test('Tung tăng: trọn 1,5 giây không bị đẩy, choáng, làm chậm hay gió thổi; ngay sau đó thì bị lại', () => {
+  for (const at of [0, 0.3, 0.9, 1.45, 1.6]) for (const slot of [0, 1] as const) {
     const s = duel(9); step(s, [press(2), IDLE]); run(s, at)
     // Mượn chính đinh ba và một cú cụng đầu để đánh vào đúng lúc này
     if (slot) s.darts.push({ owner: 1, x: s.f[0].x + 0.1, z: 4.5, dx: -1, dz: 0, left: 1, timed: 0 })
     else { Object.assign(s.f[1], { x: s.f[0].x + 0.5, fx: -1 }); Object.assign(s.f[1], { act: { slot: 0, phase: 'windup', t: 9, dx: -1, dz: 0, x0: 0, y0: 0, z0: 0, tx: 0, tz: 0, hits: [], timed: 0, zap: false } }) }
     s.f[1].char = slot ? 'muc' : 'loxo'
     step(s, [IDLE, IDLE])
-    const safe = at < 1
+    const safe = at < 1.5
     assert.equal(s.events.some(e => e.type === (safe ? 'resist' : 'hit') && e.who === 0), true, `${at} ${slot}`)
     if (safe) assert.deepEqual([s.f[0].kx, s.f[0].stun, s.f[0].slow, s.f[0].launched], [0, 0, 0, false])
   }
   const s = duel(9); s.arena.on = [{ kind: 'wind', warn: 0, left: 5, dx: 0, dz: 1, tiles: [] }]
-  step(s, [press(2), IDLE]); run(s, 0.9); near(s.f[0].z, 4.5, EVENTS.wind.speed * DT + 1e-9)
+  step(s, [press(2), IDLE]); run(s, 1.4); near(s.f[0].z, 4.5, EVENTS.wind.speed * DT + 1e-9)
 })
 
-test('Tung tăng: đáp xuống làm chậm 1,5 giây trong 1,8 ô, không đẩy; ngoài đó thì không sao', () => {
-  for (const [gap, slowed] of [[4.2, true], [4.4, false]] as const) {
+test('Tung tăng: đáp xuống làm chậm còn 40% trong 2 giây, xa tới 2,2 ô, không đẩy; ngoài đó thì không sao', () => {
+  for (const [gap, slowed] of [[4.6, true], [4.8, false]] as const) {
     const s = duel(gap), e: SimEvent[] = []; step(s, [press(2), IDLE])
     while (s.f[0].act) { step(s, [IDLE, IDLE]); e.push(...s.events) }
     assert.equal(hits(e).length, 0); assert.equal(s.f[1].x, 6.5 + gap); assert.equal(s.f[1].kx, 0)
-    if (slowed) near(s.f[1].slow, 1.5, 1e-9); else assert.equal(s.f[1].slow, 0)
+    if (!slowed) { assert.equal(s.f[1].slow, 0); continue }
+    near(s.f[1].slow, 2, 1e-9); const x = s.f[1].x; run(s, 0.5, IDLE, { ...IDLE, mx: 1 }); near(s.f[1].x - x, CHARACTERS.loxo.speed * 0.4 * 0.5, 0.05)
+    run(s, 1.6); assert.equal(s.f[1].slowTo, SLOW.speed)
   }
 })
 
 test('Tung tăng: đáp xuống rồi đâm tiếp thì không làm cú chậm ngắn lại', () => {
   const s = duel(3.3); step(s, [press(2), IDLE]); while (s.f[0].act) step(s, [IDLE, IDLE])
-  step(s, [press(0), IDLE]); const e = run(s, 0.3); assert.equal(hits(e).length, 1); assert.ok(s.f[1].slow > 1.1, `${s.f[1].slow}`)
+  step(s, [press(0), IDLE]); const e = run(s, 0.3); assert.equal(hits(e).length, 1); assert.ok(s.f[1].slow > 1.6, `${s.f[1].slow}`); assert.equal(s.f[1].slowTo, 0.4)
 })
 
 test('Tung tăng: cứu được lúc đang văng, nhưng đáp ra ngoài sàn thì vẫn rơi và không làm chậm ai', () => {
   const s = duel(3); Object.assign(s.f[0], { x: 15, kx: 9, launched: true, fx: -1 })
   assert.ok(falls(s, 0)); assert.ok(!falls(s, 0, press(2, -1)))
-  step(s, [press(2, -1), IDLE]); run(s, 1.2); assert.ok(!s.f[0].falling && !s.f[0].launched && s.winner === null)
+  step(s, [press(2, -1), IDLE]); run(s, 1.7); assert.ok(!s.f[0].falling && !s.f[0].launched && s.winner === null)
   const out = duel(8); Object.assign(out.f[0], { x: 16 }); Object.assign(out.f[1], { x: 16.8 })
   assert.ok(falls(Object.assign(structuredClone(out), { f: [{ ...out.f[0], launched: true, kx: 0.1 }, out.f[1]] }), 0, press(2, 1)))
-  step(out, [press(2), IDLE]); run(out, 1.1); assert.ok(out.f[0].falling); assert.equal(out.winner, 1); assert.equal(out.f[1].slow, 0)
+  step(out, [press(2), IDLE]); run(out, 1.6); assert.ok(out.f[0].falling); assert.equal(out.winner, 1); assert.equal(out.f[1].slow, 0)
 })
 
 test('Đinh ba thủy quái: đúng ba đòn đánh thường mạnh, choáng như Ult; đòn thứ tư lại thường', () => {
@@ -143,7 +152,7 @@ test('máy cầm Mực dùng đủ bốn chiêu, trúng được đinh ba, và k
       for (const e of s.events) {
         if (e.type === 'cast' && e.who === 0) { casts[e.slot]!++; if (e.slot === 2 && !s.f[0].launched) hop = s.t }
         if (e.type === 'hit' && e.by === 0 && e.slot === 1) thrown++
-        if (e.type === 'fall' && e.who === 0 && s.t - hop < 1.1) dived++
+        if (e.type === 'fall' && e.who === 0 && s.t - hop < 1.6) dived++
       }
     }
   }
