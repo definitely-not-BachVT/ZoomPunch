@@ -57,6 +57,19 @@ const same = (a: Session, b: Session) => {
   return mine(a) && mine(b) && mine(a).frame === mine(b).frame ? mine(a).hash === mine(b).hash : null
 }
 
+/** Khách bỏ đi từ đầu, để lúc các bài kiểm tra khác chạy xong thì đã vắng đủ lâu. */
+let stale: Awaited<ReturnType<typeof duel>>
+test('khách vừa mất mạng thì vẫn giữ ghế', async () => {
+  stale = await duel()
+  const { code, host, guest } = stale
+  guest.room.pick('bong')
+  await until(() => host.room.theirChar === 'bong', 'chủ phòng thấy khách chọn ai')
+  clearInterval((guest.room as unknown as { timer: ReturnType<typeof setInterval> }).timer) // mở app khác: máy khách đứng im, đường truyền vẫn treo
+  const other = player(code, 1)
+  await until(() => other.end, 'người khác bị từ chối')
+  assert.equal(other.end, 'full')
+})
+
 test('hai người cùng sẵn sàng thì đấu, hai máy ra cùng một trận', async () => {
   const { host, guest } = await fight()
   assert.deepEqual(host.session!.state.f.map(f => f.char), ['ta', 'bong'])
@@ -94,6 +107,17 @@ test('câu giờ bằng gói rỗng: vẫn tính là vắng', async () => {
   const spam = setInterval(() => { if (!guest.end) socket(guest.room).send(empty) }, 30)
   await until(() => host.end, 'chủ phòng hết chờ', 3000)
   clearInterval(spam)
+  assert.equal(host.end, 'left')
+  if (!guest.end) guest.leave()
+})
+
+test('câu giờ bằng cách nhỏ giọt từng phím: vẫn tính là vắng', async () => {
+  const { host, guest } = await fight({ grace: 1500 })
+  await until(() => host.session!.frame > 20, 'trận chạy')
+  guest.awake = false
+  const drip = setInterval(() => { if (!guest.end) { guest.session!.tick(NONE); socket(guest.room).send(JSON.stringify({ n: 1, packet: guest.session!.packet() })) } }, 400)
+  await until(() => host.end, 'chủ phòng hết chờ', 5000)
+  clearInterval(drip)
   assert.equal(host.end, 'left')
   if (!guest.end) guest.leave()
 })
@@ -170,6 +194,37 @@ test('khách đi sau một ván, người mới vào: không ai bị kéo vào t
   host.leave(); other.leave()
 })
 
+test('tải lại trang giữa trận: không vào trận một mình, không được báo thắng', async () => {
+  const { code, host, guest } = await duel({ grace: 1500 })
+  host.room.pick('ta'); guest.room.pick('bong')
+  host.room.ready('ta', 5); guest.room.ready('bong', null)
+  await until(() => host.session && guest.session && host.session.frame > 20, 'trận chạy')
+  const { key } = (guest.room as unknown as { opts: RoomOptions }).opts
+  const again = player(code, 1, { key, grace: 1500 })
+  await until(() => guest.end === 'replaced' && again.room.here && again.room.theirChar, 'vào lại')
+  again.room.ready('bong', null)
+  await until(() => host.end && again.end, 'kết thúc')
+  assert.deepEqual([host.end, again.end, again.matches], ['left', 'left', 0])
+})
+
+test('tải lại trang sau khi xong ván: vẫn đấu lại được', async () => {
+  const { code, host, guest } = await duel()
+  host.room.pick('ta'); guest.room.pick('bong')
+  host.room.ready('ta', 5); guest.room.ready('bong', null)
+  await until(() => host.session && guest.session, 'trận chạy')
+  host.awake = false
+  host.session!.final = { ...host.session!.final, winner: 0 }
+  const again = player(code, 1, { key: (guest.room as unknown as { opts: RoomOptions }).opts.key })
+  await until(() => again.room.here && again.room.theirChar, 'vào lại')
+  again.room.ready('loxo', null)
+  await until(() => host.room.theirsReady, 'chủ phòng thấy lời mời')
+  assert.deepEqual([again.matches, host.matches], [0, 1])
+  host.awake = true
+  host.room.ready('ta', 6)
+  await until(() => again.matches === 1 && host.matches === 2 && again.session!.final.t > 0.3, 'ván hai')
+  host.leave(); again.leave()
+})
+
 test('bấm đấu lại khi máy kia chưa chốt xong kết quả thì lời sẵn sàng vẫn được giữ', async () => {
   const { host, guest } = await fight()
   host.awake = guest.awake = false
@@ -227,4 +282,15 @@ test('máy chủ từ chối trang web khác, thiếu khóa, mã sai dạng', as
   assert.equal(await get('/room/abc'), 404)
   assert.equal(await get(`/room/${code}?me=0&key=${newKey()}`, { Upgrade: 'websocket', Origin: 'https://evil.example' }), 403)
   assert.equal(await get(`/room/${code}?me=2&key=${newKey()}`, { Upgrade: 'websocket' }), 400)
+})
+
+test('khách vắng lâu thì người khác ngồi vào được', async () => {
+  const { code, host, guest } = stale
+  await new Promise(r => setTimeout(r, Math.max(0, 11_000 - performance.now())))
+  const other = player(code, 1)
+  other.room.pick('ta')
+  await until(() => other.room.here && host.room.theirChar === 'ta', 'người mới vào')
+  await until(() => guest.end, 'máy cũ được báo')
+  assert.deepEqual([guest.end, other.end, host.end], ['full', null, null])
+  host.leave(); other.leave()
 })

@@ -24,5 +24,7 @@ export const ICONS: Record<string, string> = {
   "pause": "<path d=\"M8 5v14M16 5v14\"/>",
   "plus": "<path d=\"M12 5v14M5 12h14\"/>",
   "minus": "<path d=\"M5 12h14\"/>",
+  "check": "<path d=\"M4 12.5l5 5L20 6.5\"/>",
+  "link": "<path d=\"M10 14a4.5 4.5 0 0 0 6.5 0l3-3a4.5 4.5 0 0 0-6.5-6.5l-1 1M14 10a4.5 4.5 0 0 0-6.5 0l-3 3a4.5 4.5 0 0 0 6.5 6.5l1-1\"/>",
   "full": "<path d=\"M3 9V5h5M21 9V5h-5M3 15v4h5M21 15v4h-5\"/>"
 }

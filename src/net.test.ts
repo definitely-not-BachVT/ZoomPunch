@@ -103,7 +103,7 @@ test('trận chủ phòng gửi khác hẳn hoặc sai dạng thì khách không
     if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 0.3
   })
   assert.equal(b.split, true)
-  for (const spoil of [(s: State) => { s.f[0].char = '__proto__' as CharId }, (s: State) => { s.f.pop() }, (s: State) => { s.f[1].x = null as unknown as number }, (s: State) => { (s as unknown as { x: number }).x = 1 }, (s: State) => { s.arena.tiles = [] }, (s: State) => { s.f[0].streak += 1e-9 }, (s: State) => { s.f[0].x += 1e-3 }]) {
+  for (const spoil of [(s: State) => { s.f[0].char = '__proto__' as CharId }, (s: State) => { s.f.pop() }, (s: State) => { s.f[1].x = null as unknown as number }, (s: State) => { (s as unknown as { x: number }).x = 1 }, (s: State) => { s.arena.tiles = [] }, (s: State) => { s.f[0].streak += 1e-9 }, (s: State) => { const w = Object.keys(s.arena.wear)[0]!; s.arena.wear[Number(w)]! += 5e-5 }, (s: State) => { s.f[0].x += 1e-3 }]) {
     const { a, b } = play(7, 300, { lag: 4 })
     const state = JSON.parse(JSON.stringify(at(a, b)[0])) as State
     spoil(state)

@@ -7,6 +7,8 @@ const MAX_SIZE = 8192
 const MAX_RATE = 300
 /** Phòng trống chừng này thì xóa. Chủ phòng dùng điện thoại có thể rời trang vài phút để gửi link. */
 const IDLE = 600_000
+/** Khách vắng chừng này thì người khác ngồi vào được: hay gặp khi mở link trong Messenger rồi mở lại bằng trình duyệt. */
+const AWAY = 10_000
 
 type Seat = 0 | 1
 
@@ -40,6 +42,11 @@ export class Room extends DurableObject<Env> {
 
     const { 0: client, 1: server } = new WebSocketPair()
     const keys = await this.keys()
+    const swap = me === 1 && keys[1] !== undefined && keys[1] !== key && Date.now() - await this.guestSeen() > AWAY
+    if (swap) {
+      delete keys[1]
+      for (const host of this.peers(1)) host.send('!')
+    }
     const refuse = keys[me] !== undefined && keys[me] !== key ? (me ? CLOSE.full : CLOSE.taken) : me && keys[0] === undefined ? CLOSE.missing : 0
     if (refuse) { // nhận rồi mới đóng, vì trình duyệt chỉ đọc được lý do theo cách này
       server.accept()
@@ -48,8 +55,9 @@ export class Room extends DurableObject<Env> {
     }
     keys[me] = key
     await this.ctx.storage.put('keys', keys)
-    for (const old of this.ctx.getWebSockets(String(me))) old.close(CLOSE.replaced)
+    for (const old of this.ctx.getWebSockets(String(me))) old.close(swap ? CLOSE.full : CLOSE.replaced)
     this.ctx.acceptWebSocket(server, [String(me)])
+    server.serializeAttachment(Date.now())
     for (const peer of this.peers(me)) { peer.send('+'); server.send('+') }
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -72,7 +80,7 @@ export class Room extends DurableObject<Env> {
       const keys = await this.keys()
       delete keys[me]
       await this.ctx.storage.put('keys', keys)
-    }
+    } else if (me === 1) await this.ctx.storage.put('gone', Date.now())
     for (const peer of this.peers(me)) peer.send(left ? '!' : '-')
     if (!this.live(0).length && !this.live(1).length) await this.ctx.storage.setAlarm(Date.now() + IDLE)
   }
@@ -81,6 +89,12 @@ export class Room extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     if (!this.live(0).length && !this.live(1).length) await this.ctx.storage.deleteAll()
+  }
+
+  /** Lần cuối còn thấy khách: lúc đứt đường truyền, hoặc lần cuối máy khách gọi 'ping'. */
+  private async guestSeen(): Promise<number> {
+    const pings = this.live(1).map(ws => this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? (ws.deserializeAttachment() as number))
+    return Math.max((await this.ctx.storage.get<number>('gone')) ?? 0, ...pings)
   }
 
   private async keys(): Promise<Partial<Record<Seat, string>>> { return (await this.ctx.storage.get('keys')) ?? {} }
