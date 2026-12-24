@@ -112,7 +112,7 @@ export const CHARACTERS: Record<CharId, Character> = {
     ],
   },
   muc: {
-    id: 'muc', name: 'Mực', tagline: 'Nhanh nhẹn, quăng đinh ba',
+    id: 'muc', name: 'Mực', tagline: 'Nhanh, quăng đinh ba',
     m: 0.98, h: 1.2, g: 20, mu: 0.65, speed: 2.4, dwell: 0.05, dent: 0.1, dust: 1,
     skills: [
       { id: 'damdinhba', name: 'Đâm đinh ba', desc: 'Đâm đinh ba tới trước.', kind: 'melee', interrupt: 'none', cd: 1 / 0.85, windup: 0.17, active: HIT, power: 0.5, angle: 0, range: 1.5 },

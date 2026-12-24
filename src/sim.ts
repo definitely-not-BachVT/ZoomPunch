@@ -89,7 +89,7 @@ export type SimEvent =
   | { type: 'strike'; who: number; slot: Slot; x: number; z: number; dx: number; dz: number; /** Búa của Tạ và cú đấm lò xo: dài chừng nào. */ length?: number; /** Đánh thường được cường hóa. */ zap?: true }
   | { type: 'hit'; who: number; by: number; slot: Slot; speed: number; timed: number; combo: number }
   /** Đinh ba của người này cắm vào tường. */
-  | { type: 'stick'; who: number; x: number; z: number }
+  | { type: 'stick'; who: number; x: number; z: number; dx: number; dz: number }
   | { type: 'resist'; who: number }
   | { type: 'forced'; who: number }
   | { type: 'fall'; who: number }
@@ -119,7 +119,7 @@ export const skillOf = (f: Fighter, slot: Slot): Skill => CHARACTERS[f.char].ski
 /** Thời gian hồi của chiêu trong chế độ này. */
 export const cooldownOf = (s: State, f: Fighter, slot: Slot): number => skillOf(f, slot).cd * (slot === 0 ? 1 : MODES[s.mode].cd)
 /** Đòn đang đánh: đánh thường được cường hóa thì lấy lực, tầm và cách ngắt của Ult. */
-const moveOf = (f: Fighter, act: Act): Skill => {
+export const moveOf = (f: Fighter, act: Act): Skill => {
   const skill = skillOf(f, act.slot)
   if (!act.zap) return skill
   const { interrupt, power, angle, range } = skillOf(f, 3)
@@ -402,6 +402,13 @@ function move(s: State, i: number, input: Input, pull: readonly [number, number]
 
 /** Tung tăng: lên tới ngọn đinh ba (cao y ô) lúc up giây, rời ngọn lúc down giây. */
 const PERCH = { y: 1.75, up: 0.3, down: 0.8 }
+/** Đang nhảy múa thì sẽ đáp đúng chỗ cắm đinh ba này. */
+export function perchOf(f: Fighter): { x: number; z: number } | null {
+  const act = f.act
+  if (act?.phase !== 'active') return null
+  const { kind, range } = skillOf(f, act.slot)
+  return kind === 'dance' ? { x: act.x0 + act.dx * range, z: act.z0 + act.dz * range } : null
+}
 /** Nửa bề ngang của người khi chạm tường. */
 const BODY = 0.3
 /** Tường chặn người ở mọi độ cao, trừ lúc đang phóng Siêu nảy hoặc đứng trên đinh ba. */
@@ -653,7 +660,7 @@ function runDarts(s: State, hits: Hit[]): void {
     const x = d.x + d.dx * reach
     const z = d.z + d.dz * reach
     if (blocked(s.arena, d.x, d.z, x, z)) {
-      s.events.push({ type: 'stick', who: d.owner, x: d.x, z: d.z })
+      s.events.push({ type: 'stick', who: d.owner, x: d.x, z: d.z, dx: d.dx, dz: d.dz })
       return false
     }
     d.x = x

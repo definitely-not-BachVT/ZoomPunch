@@ -4,7 +4,7 @@ import { EVENTS, STUN, type CharId, type Slot } from './data.ts'
 import { rng, wallsOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { advance, createDeathmatch } from './deathmatch.ts'
-import { createMatch, createState, DT, falls, IDLE, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { createMatch, createState, DT, falls, IDLE, perchOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
 const near = (a: number, b: number, eps: number) => assert.ok(Math.abs(a - b) <= eps, `${a} khác ${b}`)
@@ -56,6 +56,7 @@ test('Quăng đinh ba: gặp tường thì cắm lại, không xuyên qua', () =
 test('Tung tăng: đúng 1 giây, dời đúng 2,5 ô, lái cũng không đổi chỗ đáp', () => {
   for (const [mx, mz] of [[0, 0], [-1, 0], [0, 1]] as const) {
     const s = duel(9); step(s, [press(2), IDLE]); let t = DT
+    assert.deepEqual(perchOf(s.f[0]), { x: 9, z: 4.5 }) // chỗ đáp vẽ trên sàn
     for (; s.f[0].act; t += DT) step(s, [{ ...IDLE, mx, mz }, IDLE])
     near(t, 1, 2 * DT); near(s.f[0].x, 9, 1e-9); near(s.f[0].z, 4.5, 1e-9); assert.equal(s.f[0].y, 0)
   }

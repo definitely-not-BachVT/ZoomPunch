@@ -169,9 +169,12 @@ function onEvent(e: SimEvent): void {
     sound.charge()
     if (mine) pop(`${skillOf(f, 3).name}!`, f.x, 2.4, f.z)
   } else if (e.type === 'cast' && audible && skillOf(f, e.slot).recoil) sound.pull()
+  else if (e.type === 'cast' && audible && skillOf(f, e.slot).kind === 'dance') sound.dance()
+  else if (e.type === 'stick' && audible) sound.stick()
   else if (e.type === 'strike' && audible) {
     const { kind, recoil } = skillOf(f, e.slot)
-    if (e.slot === 0) sound.basic()
+    if (e.zap || kind === 'empower') sound.zap()
+    else if (e.slot === 0) sound.basic()
     else if (recoil) sound.cannon()
     else if (kind === 'dash') sound.dash()
     else if (kind === 'punch') sound.spring(e.length! / skillOf(f, e.slot).range)
@@ -179,6 +182,8 @@ function onEvent(e: SimEvent): void {
     else if (kind === 'channel') sound.deflate()
     else if (kind === 'spin') sound.crash()
     else if (kind === 'throw') sound.toss()
+    else if (kind === 'toss') sound.hurl()
+    else if (kind === 'dance') sound.splash()
     else if (e.slot === 3) sound.ult()
     else sound.skill()
   } else if (e.type === 'hit') {
@@ -370,7 +375,7 @@ function updateTags(): void {
 }
 
 // ---------- giao diện trong trận
-type SkillView = { who: number; slot: Slot; button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string }
+type SkillView = { who: number; slot: Slot; button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string; /** Chấm đếm đòn cường hóa còn lại, và nhãn đổi theo. */ pips: HTMLElement | null; label: HTMLElement; blows: number }
 let skillViews: SkillView[] = []
 let effectViews: { el: HTMLElement; shown: string }[] = []
 
@@ -402,7 +407,7 @@ function buildHud(): void {
     button.type = 'button'
     button.className = slot === 3 ? 'skill ult' : 'skill'
     button.title = skill.desc
-    button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span><span class="label">${skill.name}</span>`
+    button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span>${skill.blows ? `<span class="pips" hidden>${'<i></i>'.repeat(skill.blows.count)}</span>` : ''}<span class="label">${skill.name}</span>`
     button.setAttribute('aria-keyshortcuts', letters[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
     button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); h.queued = slot; h.hold.add(slot) })
@@ -410,7 +415,7 @@ function buildHud(): void {
     button.addEventListener('lostpointercapture', () => h.hold.delete(slot))
     button.addEventListener('click', e => { if (e.detail === 0) h.queued = slot })
     rows[who]!.append(button)
-    return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '' }
+    return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '', pips: button.querySelector<HTMLElement>('.pips'), label: button.querySelector<HTMLElement>('.label')!, blows: 0 }
   }))
   $('skills').append(...extra)
 }
@@ -437,12 +442,19 @@ function updateHud(): void {
     v.veil.style.transform = `scaleY(${cd / cooldownOf(state, f, v.slot)})`
     const shown = cd > 0 ? String(Math.ceil(cd)) : ''
     if (shown !== v.shown) v.left.textContent = v.shown = shown
+    if (v.pips && f.zaps !== v.blows) {
+      v.blows = f.zaps
+      v.pips.hidden = !f.zaps
+      ;[...v.pips.children].forEach((el, n) => el.classList.toggle('on', n < f.zaps))
+      v.label.style.minWidth = `${v.label.offsetWidth}px` // đổi chữ mà các nút không xê dịch
+      v.label.textContent = f.zaps ? `Còn ${f.zaps} đòn` : skillOf(f, v.slot).name
+    }
   })
   effectViews.forEach((v, i) => {
     const f = state.f[i]!
-    const on = [f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.haste > 0 && 'nhanh', f.slow > 0 && 'cham'].filter(Boolean) as string[]
+    const on = [f.zaps > 0 && 'giatdien', f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.haste > 0 && 'nhanh', f.slow > 0 && 'cham'].filter(Boolean) as string[]
     const shown = on.join()
-    if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span>${icon(n, 22)}</span>`).join('') }
+    if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span class="${n}">${icon(n, 22)}</span>`).join('') }
   })
   $('hint').classList.toggle('gone', state.t > 6)
 }

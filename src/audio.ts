@@ -76,6 +76,12 @@ export const sound = {
   ready: () => tone(1175, 1175, 0.12, 0.2, 'triangle'),
   /** Lò xo bung ra; full là phần tầm với đã dùng. */
   spring: (full: number) => { noise(0.16, 0.3 + 0.5 * full, 1600); tone(180 + 120 * full, 820 * full + 300, 0.18, 0.2 + 0.15 * full, 'triangle'); tone(620, 240, 0.2, 0.12, 'triangle', 0.12) },
+  /** Mực: quăng đinh ba; đinh ba cắm vào tường; cắm xuống sàn rồi nhảy múa; đáp văng mực; điện xẹt. */
+  hurl: () => { noise(0.2, 0.4, 2400); tone(230, 640, 0.18, 0.16, 'triangle') },
+  stick: () => { noise(0.07, 0.6, 900); tone(330, 170, 0.1, 0.3, 'square'); tone(560, 520, 0.28, 0.08, 'triangle', 0.05) },
+  dance: () => { noise(0.07, 0.5, 700); tone(260, 150, 0.09, 0.25, 'square'); [523, 659, 784, 659, 988].forEach((f, n) => tone(f, f * 1.04, 0.1, 0.14, 'triangle', 0.22 + n * 0.12)) },
+  splash: () => { noise(0.35, 0.7, 800); tone(430, 90, 0.24, 0.25) },
+  zap: () => { noise(0.18, 0.3, 6000); for (let n = 0; n < 5; n++) tone(1500 - n * 190, 320, 0.05, 0.13, 'sawtooth', n * 0.04) },
   haste: () => { for (let n = 0; n < 4; n++) tone(420 + 130 * n, 480 + 130 * n, 0.07, 0.14, 'square', n * 0.06) },
   deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),
