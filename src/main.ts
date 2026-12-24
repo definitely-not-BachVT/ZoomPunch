@@ -496,7 +496,7 @@ function skillsHtml(id: CharId, letters: string[], who: string): string {
 
 function showHow(): void {
   $('how-skills').innerHTML = pads().map(({ letters }, i) => skillsHtml(i ? settings.char2 : settings.char, letters, isDuo() ? `P${i + 1}: ` : '')).join('')
-  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông ba lần.' }
+  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông và Mực ba lần.' }
   $('how-events').innerHTML = '<h3>Sàn biến động</h3><p>Mỗi ván một mặt sàn khác. Biến cố nào cũng báo trước 2 giây. Tắt được trong Cài đặt.</p><div>' + [...Object.values(EVENTS), crack].map(e =>
     `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
   $('how-points').innerHTML = pointsHtml()
