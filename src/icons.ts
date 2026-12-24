@@ -26,5 +26,9 @@ export const ICONS: Record<string, string> = {
   "minus": "<path d=\"M5 12h14\"/>",
   "check": "<path d=\"M4 12.5l5 5L20 6.5\"/>",
   "link": "<path d=\"M10 14a4.5 4.5 0 0 0 6.5 0l3-3a4.5 4.5 0 0 0-6.5-6.5l-1 1M14 10a4.5 4.5 0 0 0-6.5 0l-3 3a4.5 4.5 0 0 0 6.5 6.5l1-1\"/>",
-  "full": "<path d=\"M3 9V5h5M21 9V5h-5M3 15v4h5M21 15v4h-5\"/>"
+  "full": "<path d=\"M3 9V5h5M21 9V5h-5M3 15v4h5M21 15v4h-5\"/>",
+  "quangdinhba": "<path d=\"M12 14V1.5M7.5 3.5V6a4.5 4.5 0 0 0 9 0V3.5M12 18.5V22M7.5 15V19M16.5 15V19\" transform=\"rotate(45 12 12)\"/>",
+  "tungtang": "<path d=\"M18 21.5V9M14.5 4.5V7a3.5 3.5 0 0 0 7 0V4.5M18 2.5V9M2.5 16Q4 6 11 7.5M7.5 5L11 7.5L8.5 11M2 21.5q2.5-2 5 0t5 0\"/>",
+  "thuyquai": "<path d=\"M8 21.5V11M3.5 5V8a4.5 4.5 0 0 0 9 0V5M8 2.5V11M19 3L15.5 10H20.5L16.5 18\"/>",
+  "giatdien": "<path d=\"M13.5 2L6 13H11.5L10 22L18 10.5H12.5Z\"/>"
 }

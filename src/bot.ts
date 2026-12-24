@@ -7,8 +7,8 @@ import { escapes, falls, isChanneling, landIn, laneOf, paceOf, skillOf, snap8, t
 const DELAY = 16
 
 type Lane = { x: number; z: number; dx: number; dz: number }
-/** lane: dải búa của Tạ hoặc cú đấm lò xo sắp tới, đang đổ xuống thì ưu tiên hơn đang xoay. */
-type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null }
+/** lane: dải búa của Tạ, đinh ba đang bay hoặc cú đấm lò xo sắp tới, đang đổ xuống thì ưu tiên hơn đang xoay. zap: đánh thường đang được cường hóa. */
+type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null; zap: boolean }
 
 const edge = (mode: Mode, x: number, z: number) => Math.min(x, MODES[mode].cols - x, z, MODES[mode].rows - z)
 /** Còn cách chỗ rơi gần nhất bao xa, tính cả các hố. */
@@ -69,12 +69,13 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
   return s => {
     const f = s.f[me]!
     const slam = s.slams.find(w => w.owner !== me && Math.hypot(w.x - f.x, w.z - f.z) < w.length + 1)
+      ?? s.darts.find(d => d.owner !== me && (f.x - d.x) * d.dx + (f.z - d.z) * d.dz > 0 && Math.abs((f.x - d.x) * d.dz - (f.z - d.z) * d.dx) < 1)
     memory.push(s.f.filter(foe => foe !== f).map((foe, n) => {
       // Người trong mây thì không thấy, chỉ nhớ chỗ cũ; đứng sát thì vẫn nhận ra
       if (spotted[n] && !foe.falling && hidden(s.arena, foe.x, foe.z) && Math.hypot(foe.x - f.x, foe.z - f.z) > 1.6) return { ...spotted[n], act: null, lane: null }
       return spotted[n] = {
-      x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, shield: foe.shield > 0, act: foe.act?.phase === 'windup' ? foe.act.slot : null,
-      lane: slam ? { ...slam } : isAiming(foe) && Math.hypot(foe.x - f.x, foe.z - f.z) < skillOf(foe, foe.act!.slot).range + 1 ? { x: foe.x, z: foe.z, dx: foe.act!.dx, dz: foe.act!.dz } : null,
+      x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, shield: foe.shield > 0, act: foe.act?.phase === 'windup' ? foe.act.slot : null, zap: foe.zaps > 0,
+      lane: slam ? { x: slam.x, z: slam.z, dx: slam.dx, dz: slam.dz } : isAiming(foe) && Math.hypot(foe.x - f.x, foe.z - f.z) < skillOf(foe, foe.act!.slot).range + 1 ? { x: foe.x, z: foe.z, dx: foe.act!.dx, dz: foe.act!.dz } : null,
       }
     }))
     const seen = memory.length > DELAY ? memory.shift()! : memory[0]!
@@ -155,8 +156,8 @@ function against([wx, wz]: readonly [number, number], f: Fighter, [x, z]: [numbe
 function steer(mode: Mode, f: Fighter, o: Seen, random: () => number): [number, number] {
   const { cols, rows } = MODES[mode]
   // Đang có Ult nhắm vào mình: phần lớn là né, đôi khi quên.
-  const danger = o.act === 3 || o.lane
   const d = Math.hypot(o.x - f.x, o.z - f.z)
+  const danger = o.act === 3 || o.lane || (o.zap && d < 2.6)
   let x: number
   let z: number
   if (danger && random() < 0.75) {
@@ -201,10 +202,17 @@ function choose(mode: Mode, arena: Arena, f: Fighter, o: Seen, random: () => num
     if (ult.kind === 'channel' && d < 2.6) return 3
     if (ult.kind === 'leap' && d < 5) return 3
     if (ult.kind === 'spin' && d < 5) return 3
+    if (ult.kind === 'empower' && d < 4) return 3
   }
+  if (f.zaps && ready(0)) return d < ult.range * 0.95 ? 0 : null // đang có điện thì chỉ lo áp sát mà đâm
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)
     if (k.kind === 'haste') { if (f.cds[slot] <= 0 && random() < 0.25) return slot; continue }
+    if (k.kind === 'dance') { // né đòn sắp tới, hoặc nhảy tới làm chậm để áp sát
+      const danger = o.act !== null && o.act !== 0 || o.lane !== null || (o.zap && d < 2.2)
+      if (f.cds[slot] <= 0 && random() < (danger ? 0.7 : d > 1.5 && d < 4 ? 0.12 : 0) && isSafe(arena, f.x + ax * k.range, f.z + az * k.range, f.char)) return slot
+      continue
+    }
     // Quăng thì ngược lại: chỉ đáng khi mép sàn ở sau lưng mình
     const chance = k.kind !== 'throw' ? (outward ? 0.6 : 0.2) : brink(mode, arena, f.x - (dx / d) * 2, f.z - (dz / d) * 2) < 1.5 ? 0.8 : 0.05
     if (!ready(slot) || !lined(slot) || random() > chance) continue

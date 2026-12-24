@@ -64,10 +64,10 @@ export type Packet = {
 export function seenBy(s: State, me: 0 | 1): State {
   if (me === 0) return s
   const winner = typeof s.winner === 'number' ? 1 - s.winner : s.winner
-  return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), events: s.events.map(swap) }
+  return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), darts: s.darts.map(d => ({ ...d, owner: 1 - d.owner })), events: s.events.map(swap) }
 }
 /** Những số nguyên dùng để tra bảng hay đếm: phải bằng đúng, lệch một chút là hỏng trận. */
-const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows', 'wear'])
+const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'zaps', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows', 'wear'])
 /** Hai trận gần như một: cùng cấu trúc, cùng chữ, số chỉ lệch chút xíu do trình duyệt tính khác nhau. b tới từ máy khác, nên có thể là bất cứ thứ gì. */
 function close(a: unknown, b: unknown, name = ''): boolean {
   if (typeof a === 'number' && typeof b === 'number') return EXACT.has(name) ? a === b : Math.abs(a - b) < 1e-4
