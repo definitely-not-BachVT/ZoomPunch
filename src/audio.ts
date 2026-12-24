@@ -70,6 +70,12 @@ export const sound = {
   crash: () => { noise(0.8, 1, 420); tone(130, 26, 0.7, 0.9); noise(0.25, 0.4, 2800); tone(540, 500, 0.5, 0.1, 'square') },
   /** Tạ tóm rồi quăng. */
   toss: () => { noise(0.1, 0.6, 500); tone(110, 70, 0.1, 0.4); tone(180, 640, 0.3, 0.22, 'triangle', 0.08) },
+  /** Lò xo nén thêm một nấc, rồi báo đã đầy; full 0–1. */
+  coil: (full: number) => tone(260 + 420 * full, 300 + 460 * full, 0.06, 0.1 + 0.1 * full, 'square'),
+  ready: () => tone(1175, 1175, 0.12, 0.2, 'triangle'),
+  /** Lò xo bung ra; full là phần tầm với đã dùng. */
+  spring: (full: number) => { noise(0.16, 0.3 + 0.5 * full, 1600); tone(180 + 120 * full, 820 * full + 300, 0.18, 0.2 + 0.15 * full, 'triangle'); tone(620, 240, 0.2, 0.12, 'triangle', 0.12) },
+  haste: () => { for (let n = 0; n < 4; n++) tone(420 + 130 * n, 480 + 130 * n, 0.07, 0.14, 'square', n * 0.06) },
   deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),
   skill: () => { noise(0.16, 0.4, 1600); tone(420, 200, 0.12, 0.15, 'triangle') },

@@ -1,13 +1,13 @@
 // Máy đấu: thấy đối thủ trễ hơn thực tế, thỉnh thoảng đoán sai, và cố đẩy đối thủ ra phía mép gần nhất.
 import { blocked, hidden, isSafe, tileAt, windOf, type Arena } from './arena.ts'
-import { CHARACTERS, CHANNEL_SPEED, DRIFT, MODES, SLOW, TIMED, type Mode, type Slot } from './data.ts'
-import { escapes, falls, isChanneling, landIn, laneOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
+import { CHARACTERS, MODES, type Mode, type Slot } from './data.ts'
+import { escapes, falls, isChanneling, landIn, laneOf, paceOf, skillOf, snap8, type Fighter, type Input, type State } from './sim.ts'
 
 /** Độ trễ phản ứng, số bước 1/60 giây (0,27 giây). */
 const DELAY = 16
 
 type Lane = { x: number; z: number; dx: number; dz: number }
-/** lane: dải búa của Tạ sắp bổ, đang đổ xuống thì ưu tiên hơn đang xoay. */
+/** lane: dải búa của Tạ hoặc cú đấm lò xo sắp tới, đang đổ xuống thì ưu tiên hơn đang xoay. */
 type Seen = { x: number; y: number; z: number; launched: boolean; falling: boolean; shield: boolean; act: Slot | null; lane: Lane | null }
 
 const edge = (mode: Mode, x: number, z: number) => Math.min(x, MODES[mode].cols - x, z, MODES[mode].rows - z)
@@ -22,7 +22,7 @@ function dodge(s: State, f: Fighter, input: Input): Input {
   const air = landIn(f)
   const t = f.rest + air
   const [wx, wz] = windOf(a)
-  const v = CHARACTERS[f.char].speed * (isChanneling(f) ? CHANNEL_SPEED : 1) * (f.boost ? TIMED.speed : 1) * (f.slow > 0 ? SLOW.speed : 1) * (f.launched ? DRIFT : 1)
+  const v = paceOf(f)
   const x = f.x + wx * t + f.kx * air
   const z = f.z + wz * t + f.kz * air
   // Đang ngắm thì quay mặt vào tường cũng được, còn không thì đi vòng
@@ -59,7 +59,7 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
   let mz = 0
   let press: Slot | null = null
   let miss = 0 // ngắm lệch chừng này radian
-  let patience = 0 // định xoay búa bao lâu
+  let patience = 0 // định giữ chiêu bao lâu
   let jump = false // cú đáp tới có canh nhịp không
   // Có nhiều đối thủ: mỗi máy tự thấy ghét người này hơn người kia, đổi ý sau vài giây, để không dồn hết vào một người
   let taste: number[] = []
@@ -74,7 +74,7 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
       if (spotted[n] && !foe.falling && hidden(s.arena, foe.x, foe.z) && Math.hypot(foe.x - f.x, foe.z - f.z) > 1.6) return { ...spotted[n], act: null, lane: null }
       return spotted[n] = {
       x: foe.x, y: foe.y, z: foe.z, launched: foe.launched, falling: foe.falling, shield: foe.shield > 0, act: foe.act?.phase === 'windup' ? foe.act.slot : null,
-      lane: slam ? { ...slam } : isSpinning(foe) ? { x: foe.x, z: foe.z, dx: foe.act!.dx, dz: foe.act!.dz } : null,
+      lane: slam ? { ...slam } : isAiming(foe) && Math.hypot(foe.x - f.x, foe.z - f.z) < skillOf(foe, foe.act!.slot).range + 1 ? { x: foe.x, z: foe.z, dx: foe.act!.dx, dz: foe.act!.dz } : null,
       }
     }))
     const seen = memory.length > DELAY ? memory.shift()! : memory[0]!
@@ -89,18 +89,18 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
     const o = seen[costs.indexOf(Math.min(...costs))]!
     if (f.since <= 1 / 60) jump = random() < rhythm
     const tap = jump && f.vy < 0 && landIn(f) < 0.05
-    const spinning = isSpinning(f)
-    if ((f.act?.phase === 'windup' || spinning) && !saving) { // đang diễn thì vẫn ngắm theo đối thủ
+    const aiming = isAiming(f)
+    if ((f.act?.phase === 'windup' || aiming) && !saving) { // đang diễn thì vẫn ngắm theo đối thủ
       const a = Math.atan2(o.z - f.z, o.x - f.x) + miss
       mx = Math.cos(a)
       mz = Math.sin(a)
-      // Đang xoay mà gần đối thủ hoặc gần mép thì chỉ nhích để xoay hướng, đừng đi quá đà
-      if (spinning && (Math.hypot(o.x - f.x, o.z - f.z) < 1.5 || edge(s.mode, f.x + mx, f.z + mz) < 1)) { mx *= 0.1; mz *= 0.1 }
+      // Đang giữ chiêu mà gần đối thủ hoặc gần mép thì chỉ nhích để xoay hướng, đừng đi quá đà
+      if (aiming && (Math.hypot(o.x - f.x, o.z - f.z) < 1.5 || edge(s.mode, f.x + mx, f.z + mz) < 1)) { mx *= 0.1; mz *= 0.1 }
     }
     // Vận chiêu: giữ tới khi đủ mạnh, đối thủ sắp thoát ra hoặc sắp đánh trúng mình
     const far = Math.hypot(o.x - f.x, o.z - f.z)
     const t = isChanneling(f) ? f.act!.t : 0
-    const hold = spinning ? !(aimed(f, o) && (t > patience || o.act === 1 || o.act === 2)) : !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
+    const hold = aiming ? !(aimed(f, o) && (t > patience || o.act === 1 || o.act === 2)) : !(t > 1 && far > 3.4) && !(t > 1.8 && (o.act === 1 || o.act === 2)) && t < 4
     if (--think > 0) return { mx, mz, press: null, jump: tap, hold }
     think = 6 + Math.floor(random() * 9)
 
@@ -113,7 +113,7 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
       return { mx, mz, press: random() < 0.6 ? escapes(f)[0] ?? null : null, jump: tap, hold }
     }
     if (!f.act) saving = false
-    if (f.act?.phase !== 'windup' && !spinning) [mx, mz] = against(windOf(s.arena), f, steer(s.mode, f, o, random))
+    if (f.act?.phase !== 'windup' && !aiming) [mx, mz] = against(windOf(s.arena), f, steer(s.mode, f, o, random))
     const slot = choose(s.mode, s.arena, f, o, random)
     if (slot !== null) {
       // Quay mặt về đối thủ rồi mới đánh; đoán lệch một chút. Luật làm tròn về 8 hướng như người chơi.
@@ -122,15 +122,18 @@ function createPlayer(me: number, random: () => number, rhythm: number): (s: Sta
       mx = Math.cos(a)
       mz = Math.sin(a)
       press = slot
-      if (skillOf(f, slot).kind === 'spin') patience = 0.5 + random() * 2
+      const { kind } = skillOf(f, slot)
+      if (kind === 'spin') patience = 0.5 + random() * 2
+      if (kind === 'punch') patience = random()
     }
     return { mx, mz, press, jump: tap, hold }
   }
 }
 
-const isSpinning = (f: Fighter) => isChanneling(f) && skillOf(f, f.act!.slot).kind === 'spin'
+/** Đang giữ chiêu đánh theo một dải: phải ngắm rồi mới thả. */
+const isAiming = (f: Fighter) => isChanneling(f) && skillOf(f, f.act!.slot).kind !== 'channel'
 
-/** Đối thủ đang nằm trong dải búa, chừa một ít để họ bước ngang không kịp. */
+/** Đối thủ đang nằm trong dải sắp đánh, chừa một ít để họ bước ngang không kịp. */
 function aimed(f: Fighter, o: Seen): boolean {
   const act = f.act!
   const x = o.x - f.x
@@ -201,6 +204,7 @@ function choose(mode: Mode, arena: Arena, f: Fighter, o: Seen, random: () => num
   }
   for (const slot of random() < 0.5 ? ([1, 2] as const) : ([2, 1] as const)) {
     const k = skillOf(f, slot)
+    if (k.kind === 'haste') { if (f.cds[slot] <= 0 && random() < 0.25) return slot; continue }
     // Quăng thì ngược lại: chỉ đáng khi mép sàn ở sau lưng mình
     const chance = k.kind !== 'throw' ? (outward ? 0.6 : 0.2) : brink(mode, arena, f.x - (dx / d) * 2, f.z - (dz / d) * 2) < 1.5 ? 0.8 : 0.05
     if (!ready(slot) || !lined(slot) || random() > chance) continue
