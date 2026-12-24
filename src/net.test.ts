@@ -91,10 +91,25 @@ test('máy vào trước chờ máy vào sau, rồi hai máy chạy đều nhau'
 
 test('hai máy lệch nhau thì khách lấy lại trận của chủ phòng', () => {
   const { a, b } = play(7, 900, { lag: 4 }, (_, b, now) => {
-    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 0.3
+    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 1e-7
   })
   const [x, y] = at(a, b)
   assert.equal(hashOf(x), hashOf(y))
+  assert.equal(b.split, false)
+})
+
+test('trận chủ phòng gửi khác hẳn hoặc sai dạng thì khách không nhận', () => {
+  const { b } = play(7, 900, { lag: 4 }, (_, b, now) => {
+    if (now === 200) for (const s of [b.state, ...(b as unknown as { saved: Map<number, State> }).saved.values()]) s.f[0].x += 0.3
+  })
+  assert.equal(b.split, true)
+  for (const spoil of [(s: State) => { s.f[0].char = '__proto__' as CharId }, (s: State) => { s.f.pop() }, (s: State) => { s.f[1].x = null as unknown as number }, (s: State) => { (s as unknown as { x: number }).x = 1 }, (s: State) => { s.arena.tiles = [] }, (s: State) => { s.f[0].streak += 1e-9 }, (s: State) => { s.f[0].x += 1e-3 }]) {
+    const { a, b } = play(7, 300, { lag: 4 })
+    const state = JSON.parse(JSON.stringify(at(a, b)[0])) as State
+    spoil(state)
+    b.receive({ ...a.packet(), check: { frame: Math.round(state.t * 60), hash: 1 }, state })
+    assert.equal(b.split, true)
+  }
 })
 /** Lần so gần nhất mà cả hai máy cùng có. */
 function at(a: Session, b: Session): [State, State] {
@@ -117,6 +132,29 @@ test('chạy lại không phát lại tiếng: số lần báo khớp với tr�
       assert.ok(heard >= truth * 0.95 - 1 && heard <= truth * 1.2 + 3, `trận ${seed}, ${type}: phát ${heard}, thật ${truth}`)
     }
   }
+})
+
+test('chủ phòng gian không nhích dần trận được', () => {
+  const { a, b } = play(7, 300, { lag: 4 })
+  const check = { frame: Math.round(at(a, b)[0].t * 60), hash: 1 }
+  const x = () => (b as unknown as { mine: { state: State } }).mine.state.f[0].x
+  const was = x()
+  for (let n = 1; n <= 50; n++) {
+    const state = JSON.parse(JSON.stringify(at(a, b)[0])) as State
+    state.f[0].x = was + n * 5e-5
+    b.receive({ ...a.packet(), check, state })
+  }
+  assert.ok(x() - was < 1e-4, `nhích được ${x() - was}`)
+})
+
+test('đối thủ không báo nhận thì gói vẫn nhỏ', () => {
+  const s = new Session(match(1), 0)
+  for (let n = 0; n < 400; n++) {
+    s.tick(NONE)
+    s.receive({ from: s.packet().have, bits: [NONE], have: 0, frame: s.frame, lead: 0, check: null })
+  }
+  assert.ok(s.frame > 300)
+  assert.ok(isPacket(s.packet()))
 })
 
 test('khách nhìn trận: mình là số 0, đổi hai lần thì về như cũ', () => {
