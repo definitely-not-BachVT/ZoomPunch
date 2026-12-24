@@ -5,7 +5,7 @@ import { cloudOf, hidden, isTrap, sight, tileAt, wallsOf, type Arena } from './a
 import { CHARACTERS, EVENTS, MAX_STREAK, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
-import { chargeOf, isChanneling, landIn, laneOf, moveOf, perchOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
+import { chargeOf, isChanneling, landIn, landingOf, laneOf, moveOf, perchOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
@@ -121,7 +121,7 @@ function mucPose(slot: Slot, phase: 'windup' | 'active' | 'after', k: number, t:
   if (slot === 3) return { body: 'lunge', arm: 'zap', swing: Math.PI / 2, mid: 62, grow: 0.6 + 0.4 * k, sy: 1 + 0.06 * k }
   if (t < 0.08) return { body: 'throw', tilt: 0.25 }
   if (t < 0.3) return { body: 'dance', sx: 0.92, sy: 1.1 }
-  const spin = reduced ? 0 : Math.min(1, (t - 0.3) / 0.5) * Math.PI * 2
+  const spin = reduced ? 0 : Math.min(1, (t - 0.3) / 0.9) * Math.PI * 4 // hai vòng
   return { body: 'dance', look: [Math.sin(spin), Math.cos(spin)], tilt: 0.14 * Math.sin(t * 25), sy: 1 + 0.07 * Math.sin(t * 50) }
 }
 
@@ -569,7 +569,7 @@ export class View {
         const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[i]![n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
         return v * left + k * air
       }
-      const perch = perchOf(me)
+      const perch = landingOf(me)
       const x = perch?.x ?? me.x + drift('x')
       const z = perch?.z ?? me.z + drift('z')
       const danger = this.danger[i] = isTrap(s.arena, x, z, me.char)
@@ -755,7 +755,7 @@ export class View {
       if (!act) return
       const skill = moveOf(f, act)
       const channel = isChanneling(f)
-      const perch = perchOf(f)
+      const perch = landingOf(f)
       const waiting = skill.kind === 'leap' || perch // đã xong phần diễn nhưng chưa nện xuống
       if (act.phase === 'active' && !channel && !waiting) return
       const color = i < Math.max(1, players) ? OWN[i]! : '#cf3527'
@@ -772,7 +772,7 @@ export class View {
         this.live.add(m)
       }
       if (skill.half !== undefined) {
-        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.kind === 'punch' ? laneOf(skill, act) : skill.range + (skill.kind === 'dash' ? skill.half : 0))
+        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.kind === 'punch' ? laneOf(skill, act) : skill.kind === 'toss' ? this.onFloor(p.x, p.z, act.dx, act.dz, skill.range) : skill.range + (skill.kind === 'dash' ? skill.half : 0))
         const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
         put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
         put(strip(long, 0), color, 5, 0.3, 1)
@@ -829,7 +829,7 @@ export class View {
       const old = prev.darts.find(o => o.owner === d.owner) ?? d
       const x = old.x + (d.x - old.x) * alpha
       const z = old.z + (d.z - old.z) * alpha
-      const long = sight(s.arena, x, z, d.dx, d.dz, d.left)
+      const long = sight(s.arena, x, z, d.dx, d.dz, this.onFloor(x, z, d.dx, d.dz, d.left))
       for (const [grow, tint, order, opacity] of [[0.14, '#ffffff', 4.8, 0.7], [0, d.owner < Math.max(1, players) ? OWN[d.owner]! : '#cf3527', 5, 0.5]] as const) {
         const lane = this.flat(new THREE.PlaneGeometry(long + grow, half! * 2 + grow).rotateX(-Math.PI / 2).translate(long / 2, 0, 0), tint, order, opacity)
         lane.position.set(x, 0, z)
