@@ -51,6 +51,7 @@ const FEEL: Record<CharId, { squash: number; stretch: number; time: number; sway
   loxo: { squash: 0.42, stretch: 0.3, time: 0.22, sway: 0, jolt: 0 },
   ta: { squash: 0.03, stretch: 0, time: 0.1, sway: 0, jolt: 0.22 },
   muc: { squash: 0.2, stretch: 0.12, time: 0.26, sway: 0.08, jolt: 0 },
+  prince: { squash: 0.14, stretch: 0.1, time: 0.22, sway: 0.04, jolt: 0 },
 }
 
 /** Dáng một lúc của hoạt cảnh. tilt: ngả về hướng nhìn (radian); aim: chĩa vũ khí lên thêm; mid, reach, lift: chỗ cầm, theo đơn vị hình; turn: vũ khí quét ngang quanh người, góc trên mặt sàn; swing: vũ khí vung từ trước (0) qua đầu ra sau (π); look: thân quay hướng khác hướng đánh. */
@@ -131,6 +132,7 @@ const POSES: Record<CharId, { mid: number; moves: [body: string, arm: string | n
   loxo: { mid: 68, moves: [['butt', 'lines'], ['idle', 'glove'], ['tall', null], ['tall', 'lines']] },
   ta: { mid: 48, moves: [['noball', 'ball'], ['charge', 'lines'], ['bare', 'hug'], ['bare', 'hammer']] },
   muc: { mid: 52, moves: [['lunge', 'trident'], ['throw', null], ['dance', null], ['idle', null]] },
+  prince: { mid: 50, moves: [['lunge', 'spear'], ['throw', null], ['idle', null], ['jump', null]] },
 }
 
 /** Góc vẽ gần nhất: 0 mặt trước (nhìn xuống), 2 nhìn ngang, 4 sau lưng. Hướng trái thì lật gương. */
@@ -678,7 +680,7 @@ export class View {
       const sx = down ? 0 : turn === undefined ? dx * Math.cos(swing) : Math.cos(turn)
       const sy = down ? -1 : Math.sin(swing) - Math.cos(swing) * (turn === undefined ? dz : Math.sin(turn)) * Math.sin(PITCH)
       const behind = turn === undefined ? (swing > Math.PI / 2 ? dz > 0 : view > 2) : Math.sin(turn) < 0
-      const lift = turn === undefined && !show?.swing && view > 2 ? sy * (show?.lift ?? { bong: 30, loxo: 0, ta: 40, muc: 20 }[f.char]) : 0 // đánh lên thì vũ khí phải ló ra khỏi thân
+      const lift = turn === undefined && !show?.swing && view > 2 ? sy * (show?.lift ?? { bong: 30, loxo: 0, ta: 40, muc: 20, prince: 30 }[f.char]) : 0 // đánh lên thì vũ khí phải ló ra khỏi thân
       a.arm.quaternion.copy(this.camera.quaternion)
       a.arm.position.copy(a.mesh.position)
       a.arm.translateY((((show?.mid ?? POSES[f.char].mid) + lift) / ART.tile) * (1 - q))

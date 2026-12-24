@@ -191,7 +191,7 @@ function onEvent(e: SimEvent): void {
     if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
     if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!', muc: '' }[f.char], f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!', muc: '', prince: '' }[f.char], f.x, 2.4, f.z)
   else if (e.type === 'break' && audible) {
     sound.shatter()
     if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)

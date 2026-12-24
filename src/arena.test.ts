@@ -179,7 +179,7 @@ test('tường chặn kỹ năng cơ bản, không chặn Ult; Ult phá tường
     return { hit, smashed, left: wallsOf(s.arena).length }
   }
   assert.equal(hits('bong', 1, false).hit, true); assert.equal(hits('bong', 1, true).hit, false)
-  for (const id of IDS) if (CHARACTERS[id].skills[3].kind !== 'empower') assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
+  for (const id of IDS) if (!['empower', 'drag'].includes(CHARACTERS[id].skills[3].kind)) assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
 })
 
 test('tường mọc: 2 đến 4 khối, tránh hai hàng ngoài cùng; ai đứng đúng chỗ thì bị đẩy ra ngoài', () => {

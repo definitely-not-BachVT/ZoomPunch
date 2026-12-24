@@ -5,7 +5,7 @@ import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, paceOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
-const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc']
+const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc', 'prince']
 /** Các chiêu tự đánh người: bỏ chiêu tự tăng tốc và chiêu cường hóa đánh thường. */
 const attacks = (id: CharId): Slot[] => ([0, 1, 2, 3] as const).filter(slot => CHARACTERS[id].skills[slot].power > 0 && CHARACTERS[id].skills[slot].kind !== 'empower')
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
@@ -34,7 +34,7 @@ test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng đ�
 })
 
 test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
-  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00], ['muc', 5.14]] as const) {
+  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00], ['muc', 5.14], ['prince', 4.0]] as const) {
     const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
     f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
     f.kx = 7 / c.m; f.launched = true
@@ -476,7 +476,7 @@ test('chiêu cơ bản vẫn đẩy được người lái ngược', () => {
     const s = struck(by, slot, to, COLS - 4)
     let far = 4
     for (let n = 0; n < 400 && s.f[1].launched; n++) { step(s, [IDLE, { mx: -1, mz: 0, press: null }]); far = Math.max(far, s.f[1].x) }
-    assert.ok(far - 4 > (to === 'ta' ? 0.4 : 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
+    assert.ok(far - 4 > ({ ta: 0.4, prince: 0.5 }[to as string] ?? 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
   }
 })
 

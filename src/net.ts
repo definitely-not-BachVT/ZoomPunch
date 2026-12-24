@@ -1,6 +1,6 @@
 // Đấu online: hai máy cùng chạy một trận và chỉ gửi phím bấm cho nhau. Phím của đối thủ chưa tới thì đoán;
 // đoán sai thì quay lại đúng bước đó rồi chạy lại (rollback). Không biết gì về đường truyền hay hình ảnh.
-import { DT, step, type Input, type SimEvent, type State } from './sim.ts'
+import { DT, step, type Fighter, type Input, type SimEvent, type State } from './sim.ts'
 import type { Slot } from './data.ts'
 
 /** Phím của mình có tác dụng sau chừng này bước, để đỡ phải đoán. Nhún chỉ cho lệch 0,1 giây nên không được dài. */
@@ -60,11 +60,13 @@ export type Packet = {
   state?: State
 }
 
+/** Người đang trúng chiêu cũng ghi bằng số thứ tự, nên phải đổi theo. */
+const turned = (f: Fighter): Fighter => (f.act?.hits.length ? { ...f, act: { ...f.act, hits: f.act.hits.map(n => 1 - n) } } : f)
 /** Trận dưới mắt người me: giao diện luôn coi người chơi là số 0, nên với khách thì đổi chỗ hai người. Chỉ để vẽ, đừng chạy tiếp từ đây. */
 export function seenBy(s: State, me: 0 | 1): State {
   if (me === 0) return s
   const winner = typeof s.winner === 'number' ? 1 - s.winner : s.winner
-  return { ...s, winner, f: [s.f[1]!, s.f[0]], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), darts: s.darts.map(d => ({ ...d, owner: 1 - d.owner })), events: s.events.map(swap) }
+  return { ...s, winner, f: [turned(s.f[1]!), turned(s.f[0])], slams: s.slams.map(w => ({ ...w, owner: 1 - w.owner })), darts: s.darts.map(d => ({ ...d, owner: 1 - d.owner })), flags: s.flags.map(g => ({ ...g, owner: 1 - g.owner })), events: s.events.map(swap) }
 }
 /** Những số nguyên dùng để tra bảng hay đếm: phải bằng đúng, lệch một chút là hỏng trận. */
 const EXACT = new Set(['slot', 'timed', 'hits', 'streak', 'combo', 'zaps', 'owner', 'who', 'by', 'winner', 'seed', 'tile', 'tiles', 'blew', 'cols', 'rows', 'wear'])
