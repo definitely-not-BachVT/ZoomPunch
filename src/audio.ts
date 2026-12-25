@@ -83,6 +83,12 @@ export const sound = {
   dance: () => { noise(0.07, 0.5, 700); tone(260, 150, 0.09, 0.25, 'square'); [523, 659, 784, 659, 988, 784, 880, 1047].forEach((f, n) => tone(f, f * 1.04, 0.1, 0.14, 'triangle', 0.22 + n * 0.12)) },
   splash: () => { noise(0.35, 0.7, 800); tone(430, 90, 0.24, 0.25) },
   zap: () => { noise(0.18, 0.3, 6000); for (let n = 0; n < 5; n++) tone(1500 - n * 190, 320, 0.05, 0.13, 'sawtooth', n * 0.04) },
+  /** Prince: thả cờ rồi cờ cắm phập xuống; khoác giáp; đâm mạnh gần cờ; giáo móc vào cờ rồi kéo; dậm sập sàn. */
+  flag: () => { noise(0.16, 0.35, 2200); tone(260, 520, 0.2, 0.14, 'triangle'); tone(170, 60, 0.18, 0.45, 'sine', 0.3); [784, 1047].forEach((f, n) => tone(f, f, 0.16, 0.13, 'triangle', 0.34 + n * 0.09)) },
+  armor: () => { noise(0.09, 0.4, 5000); [1240, 1660, 990].forEach((f, n) => tone(f, f * 0.96, 0.22, 0.09, 'square', n * 0.07)); tone(180, 120, 0.2, 0.3) },
+  stab: () => { noise(0.12, 0.5, 3000); tone(420, 140, 0.13, 0.28, 'triangle') },
+  hook: () => { noise(0.08, 0.5, 4000); tone(1400, 1100, 0.12, 0.16, 'square'); for (let n = 0; n < 5; n++) tone(300 + 70 * n, 380 + 70 * n, 0.06, 0.16, 'square', 0.06 + n * 0.06) },
+  stomp: () => { noise(0.9, 1, 260); tone(110, 28, 0.8, 0.9); noise(0.3, 0.5, 1900) },
   haste: () => { for (let n = 0; n < 4; n++) tone(420 + 130 * n, 480 + 130 * n, 0.07, 0.14, 'square', n * 0.06) },
   deflate: () => { noise(0.7, 0.9, 1500); tone(900, 70, 0.7, 0.25, 'sawtooth') },
   basic: () => noise(0.08, 0.25, 2400),

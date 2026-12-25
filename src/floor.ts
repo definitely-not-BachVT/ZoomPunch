@@ -208,8 +208,8 @@ export class Floor {
     return this.odd.get(tile) ?? KINDS.indexOf(base === 'n' ? 'n1' : (base as '.'))
   }
 
-  /** Cập nhật ô nứt, ô sắp rơi và hố. Trả về những ô vừa rơi xuống. */
-  sync(a: Arena): number[] {
+  /** Cập nhật ô nứt, ô sắp rơi và hố. doomed: ô sắp bị một chiêu làm sập, và còn mấy giây. Trả về những ô vừa rơi xuống. */
+  sync(a: Arena, doomed: ReadonlyMap<number, number>): number[] {
     const odd = new Map<number, number>()
     for (const [tile, wear] of Object.entries(a.wear)) odd.set(Number(tile), KINDS.indexOf(wear < CRACK.full / 2 ? 'n2' : 'n3'))
     for (const tile of this.alert.keys()) this.shape(tile, () => 0, 1)
@@ -220,6 +220,10 @@ export class Floor {
       this.alert.set(tile, { warn: h.warn, shake })
     }
     const gone = new Set(a.holes.map(h => h.tile))
+    for (const [tile, left] of doomed) if (!gone.has(tile)) {
+      odd.set(tile, KINDS.indexOf('warn'))
+      this.alert.set(tile, { warn: Math.min(left, this.alert.get(tile)?.warn ?? left), shake: true })
+    }
     for (const tile of gone) odd.set(tile, KINDS.indexOf(gone.has(tile - a.cols) ? 'pit' : 'hole'))
     const was = this.odd
     this.odd = odd

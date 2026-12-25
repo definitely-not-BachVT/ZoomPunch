@@ -17,6 +17,8 @@ export type Kind = 'melee' | 'line' | 'dash' | 'throw' | 'leap' | 'channel' | 's
 export type Skill = {
   id: string
   name: string
+  /** Tên ngắn trên nút, khi tên đầy đủ quá dài. */
+  label?: string
   desc: string
   kind: Kind
   interrupt: Interrupt
@@ -131,9 +133,9 @@ export const CHARACTERS: Record<CharId, Character> = {
     m: 1.1, h: 0.9, g: 20, mu: 0.65, speed: 2.1, dwell: 0.07, dent: 0.14, dust: 2,
     skills: [
       { id: 'damgiao', name: 'Đâm giáo', desc: 'Đâm ngọn giáo móc gai tới trước.', kind: 'melee', interrupt: 'none', cd: 1 / 0.8, windup: 0.22, active: HIT, power: 0.55, angle: 0, range: 1.9 },
-      { id: 'hoangky', name: 'Hoàng kỳ', desc: 'Cắm cờ cách 8 ô, đứng 10 giây. Đứng gần cờ thì đánh thường nhanh hơn 70%.', kind: 'flag', interrupt: 'none', cd: 10, windup: 0.25, active: HIT, power: 0, angle: 0, range: FLAG_REACH },
-      { id: 'giap', name: 'Giáp bảo vệ', desc: 'Mặc giáp 3 giây: nặng hơn, bám sàn hơn, rất khó bị đẩy.', kind: 'guard', interrupt: 'none', cd: 9, windup: 0.1, active: HIT, power: 0, angle: 0, range: 0 },
-      { id: 'keoco', name: 'Kéo Cờ Chấn Địa', desc: 'Chỉ dùng được khi cách cờ không quá 6 ô. Giáo móc vào cờ, kéo Prince và người cản đường về đó, rồi Prince nhảy dậm sập vòng ô xung quanh trong 4 giây. Không đẩy ai.', kind: 'drag', interrupt: 'force', cd: ULT_CD, windup: 0.35, active: 1.1, power: 0, angle: 0, range: FLAG_REACH * 0.75, half: 0.8, speed: 12 },
+      { id: 'hoangky', name: 'Hoàng kỳ', desc: 'Cắm cờ cách 8 ô, đứng 10 giây. Đứng trong vòng quanh cờ thì đánh thường nhanh hơn 70% và đẩy văng đối thủ.', kind: 'flag', interrupt: 'none', cd: 10, windup: 0.25, active: HIT, power: 0, angle: 0, range: FLAG_REACH },
+      { id: 'giap', name: 'Giáp bảo vệ', label: 'Giáp', desc: 'Mặc giáp 3 giây: nặng hơn, bám sàn hơn, rất khó bị đẩy.', kind: 'guard', interrupt: 'none', cd: 9, windup: 0.1, active: HIT, power: 0, angle: 0, range: 0 },
+      { id: 'keoco', name: 'Kéo Cờ Chấn Địa', label: 'Kéo cờ', desc: 'Chỉ dùng được khi cách cờ không quá 6 ô. Giáo móc vào cờ, kéo Prince và người cản đường về đó, rồi Prince nhảy dậm sập vòng ô xung quanh trong 4 giây. Không đẩy ai.', kind: 'drag', interrupt: 'force', cd: ULT_CD, windup: 0.35, active: 1.1, power: 0, angle: 0, range: FLAG_REACH * 0.75, half: 0.8, speed: 12 },
     ],
   },
 }

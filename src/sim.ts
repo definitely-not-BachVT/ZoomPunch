@@ -463,7 +463,7 @@ export function landingOf(f: Fighter): { x: number; z: number } | null {
 /** Nửa bề ngang của người khi chạm tường. */
 const BODY = 0.3
 /** Kéo về cờ mất bao lâu, chưa tính cú nhảy. */
-const pullTime = (f: Fighter, act: Act): number => dist(act.tx - act.x0, act.tz - act.z0) / skillOf(f, act.slot).speed!
+export const pullTime = (f: Fighter, act: Act): number => dist(act.tx - act.x0, act.tz - act.z0) / skillOf(f, act.slot).speed!
 /** Đang bị ai đó kéo về cờ: không đi, không ra chiêu được, tới nơi thì thôi. */
 export const isDragged = (s: State, i: number): boolean =>
   s.f.some(({ act }, n) => act?.phase === 'active' && skillOf(s.f[n]!, act.slot).kind === 'drag' && act.hits.includes(i) && act.t < pullTime(s.f[n]!, act) - 1e-9)

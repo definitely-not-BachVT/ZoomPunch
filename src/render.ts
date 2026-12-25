@@ -1,11 +1,11 @@
 // Vẽ trận đấu từ trạng thái mô phỏng. Không quyết định luật nào.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { cloudOf, hidden, isTrap, sight, tileAt, wallsOf, type Arena } from './arena.ts'
-import { CHARACTERS, EVENTS, MAX_STREAK, MODES, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
+import { cloudOf, hidden, indexOf, isTrap, sight, tileAt, wallsOf, type Arena } from './arena.ts'
+import { CHARACTERS, EVENTS, FLAG, MAX_STREAK, MODES, QUAKE, TIMED, WARN, type CharId, type Mode, type Slot } from './data.ts'
 import { RULES } from './deathmatch.ts'
 import { Floor, sink } from './floor.ts'
-import { chargeOf, isChanneling, landIn, landingOf, laneOf, moveOf, perchOf, skillOf, type Fighter, type SimEvent, type Slam, type State } from './sim.ts'
+import { chargeOf, doomedBy, inReach, isChanneling, isDragged, isRallied, landIn, landingOf, laneOf, moveOf, perchOf, pullTime, skillOf, type Fighter, type SimEvent, type State } from './sim.ts'
 
 const PITCH = (50 * Math.PI) / 180
 const DISTANCE = 24
@@ -126,6 +126,50 @@ function mucPose(slot: Slot, phase: 'windup' | 'active' | 'after', k: number, t:
   return { body: 'dance', look: [Math.sin(spin), Math.cos(spin)], tilt: 0.14 * Math.sin(t * 25), sy: 1 + 0.07 * Math.sin(t * 50) }
 }
 
+/** Hoạt cảnh của Prince: vung tay thả cờ, khoác giáp, móc giáo vào cờ (giáo dài vẽ riêng), rồi nhảy tại chỗ và dậm xuống. */
+function princePose(slot: Slot, phase: 'windup' | 'active' | 'after', k: number, pulling: boolean): Pose {
+  if (slot === 1) return { body: 'throw', tilt: phase === 'windup' ? -0.25 * k : 0.25 }
+  if (slot === 2) return { body: 'armor', sx: 1.12, sy: 1.06 }
+  if (phase === 'windup') return { body: 'lunge', tilt: 0.12 * k }
+  if (phase === 'after') return { body: 'idle', sx: 1.14, sy: 0.8 }
+  return pulling ? { body: 'throw', tilt: 0.3 } : { body: 'jump', look: [0, 1], sy: 1.05 } // quay mặt ra cho thấy rõ
+}
+/** Cờ bay từ tay Prince tới chỗ cắm mất chừng này giây; chỉ là hình, luật tính cờ đứng ngay. */
+const THROW = 0.3
+/** Cờ còn chừng này giây thì bắt đầu nhấp nháy. */
+const FADING = 2.5
+/** Mũi giáo móc vào thân cờ ở độ cao này, ô. */
+const HOOK = 0.75
+
+const isDrag = (f: Fighter) => f.act !== null && skillOf(f, f.act.slot).kind === 'drag'
+/** Đòn đang hướng về đâu: lúc diễn chiêu kéo thì luôn về phía cờ, dù đang nhìn hướng khác. */
+function aimOf(f: Fighter): [number, number] {
+  const { act } = f
+  if (!act) return [f.fx, f.fz]
+  const x = act.tx - f.x
+  const z = act.tz - f.z
+  const d = Math.hypot(x, z)
+  return isDrag(f) && act.phase === 'windup' && d > 0.1 ? [x / d, z / d] : [act.dx, act.dz]
+}
+/** Đang bay về cờ, tự kéo hay bị kéo: sẽ đứng ở đó. */
+function hauledTo(s: State, i: number): { x: number; z: number } | null {
+  const by = isDrag(s.f[i]!) && s.f[i]!.act!.phase === 'active' ? s.f[i]! : isDragged(s, i) ? s.f.find(f => isDrag(f) && f.act!.hits.includes(i))! : null
+  return by && { x: by.act!.tx, z: by.act!.tz }
+}
+/** Các ô sắp bị cú dậm làm sập, và còn mấy giây. */
+function doomedTiles(s: State): Map<number, number> {
+  const all = new Map<number, number>()
+  s.f.forEach((f, i) => {
+    const tiles = doomedBy(s, i)
+    if (!tiles.length) return
+    const act = f.act!
+    const windup = act.phase === 'windup'
+    const left = (windup ? skillOf(f, act.slot).windup : 0) + pullTime(f, windup ? { ...act, x0: f.x, z0: f.z } : act) + QUAKE.jump - act.t
+    for (const tile of tiles) all.set(tile, Math.min(left, all.get(tile) ?? left))
+  })
+  return all
+}
+
 /** Dáng thân và vũ khí của từng chiêu J, K, L, I. Thân có 5 góc, vũ khí xoay theo hướng đánh. */
 const POSES: Record<CharId, { mid: number; moves: [body: string, arm: string | null][] }> = {
   bong: { mid: 46, moves: [['idle', 'puff'], ['aim', 'cannon'], ['happy', 'trail'], ['suck', null]] },
@@ -222,6 +266,17 @@ function gustShape(width: number): THREE.BufferGeometry {
   return new THREE.ShapeGeometry(new THREE.Shape([...side(1), ...head, ...side(-1).reverse()])).rotateX(-Math.PI / 2)
 }
 
+/** Khoảng cách từ gốc hình giáo tới chỗ móc, theo đơn vị hình. */
+const SPEAR_HOOK = 110
+/** Một đoạn của hình vũ khí, từ from tới to theo chiều dài; root: điểm nằm ở gốc. */
+function slice(from: number, to: number, root: number): THREE.BufferGeometry {
+  const { x, w, h, tile } = ARM_ART
+  const g = new THREE.PlaneGeometry((to - from) / tile, h / tile).translate(((from + to) / 2 - root) / tile, 0, 0)
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute
+  for (let n = 0; n < uv.count; n++) uv.setX(n, (from - x + uv.getX(n) * (to - from)) / w)
+  return g
+}
+
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
 export class View {
@@ -258,7 +313,14 @@ export class View {
   private readonly spark = strokes([[[-4, -15], [5, -4], [-4, 1], [4, 15]]], [[11, '#2b2a33'], [5.5, '#b8fff4']])
   /** Vệt gió sau đuôi đinh ba đang bay. */
   private readonly wake = strokes([[[-128, -20], [-174, -20]], [[-120, 0], [-198, 0]], [[-128, 20], [-174, 20]]], [[15, '#2b2a33'], [8, '#ffffff']])
-  private tridentPaint: THREE.MeshBasicMaterial | null = null
+  /** Chất liệu của các hình dùng lại mỗi khung hình, theo tên hình. */
+  private readonly paints = new Map<string, THREE.MeshBasicMaterial>()
+  /** Giáo cắt đôi: nửa có tay ở lại với Prince, nửa móc gai bay tới cờ, gốc ở chỗ móc. */
+  private readonly spear = { hand: slice(-20, 52, 0), head: slice(52, 170, SPEAR_HOOK) }
+  /** Lá cờ của từng người. */
+  private readonly flagArt: Sprite[] = []
+  /** Vòng quanh cờ, giữ lại tới khi cờ đổi chỗ: dựng lại mỗi khung hình thì card đồ họa quá tải, trận online chậm hẳn. */
+  private readonly zones = new Map<string, { at: string; geometry: THREE.BufferGeometry }>()
   /** Khối tường đang đứng, theo số thứ tự ô. */
   private readonly walls = new Map<number, { group: THREE.Group; sides: THREE.Mesh[] }>()
   private readonly bricks = brickTexture()
@@ -496,6 +558,9 @@ export class View {
       a.dir = [e.dx, e.dz]
       a.length = e.length ?? 0
       a.poseLeft = Math.max(0.24, skill.kind === 'dash' ? skill.active + 0.1 : 0, skill.kind === 'throw' ? TOSS : 0, c.id === 'bong' && e.slot ? 0.4 : 0)
+      if (skill.kind === 'flag') for (const g of s.flags) if (g.owner === e.who) this.dust(g.x, g.z, 2, false, THROW)
+      if (skill.kind === 'guard') this.blast(e.x, e.z, 1.2)
+      if (skill.kind === 'drag') { this.blast(e.x, e.z, QUAKE.ring + 0.8); this.dust(e.x, e.z, 3, false); this.shake = 1.6 }
       if (skill.recoil) { this.airRings(e, f.y, sight(s.arena, e.x, e.z, e.dx, e.dz, skill.range)); this.shake = Math.max(this.shake, 0.6) }
       if (skill.kind === 'channel' || skill.kind === 'leap') this.blast(e.x, e.z, skill.range)
       if (skill.kind === 'spin') this.crash(e, e.length!, s.arena)
@@ -520,7 +585,7 @@ export class View {
       const p = prev.f[i]!
       return { x: p.x + (f.x - p.x) * alpha, y: p.y + (f.y - p.y) * alpha, z: p.z + (f.z - p.z) * alpha }
     })
-    s.f.forEach((f, i) => this.drawActor(f, this.actors[i]!, at[i]!, i, dt, s.slams.find(w => w.owner === i)))
+    s.f.forEach((f, i) => this.drawActor(s, f, this.actors[i]!, at[i]!, i, dt))
     this.actors.forEach((a, i) => a.halo.forEach((m, n) => {
       m.visible = i < players
       const owner = n < 2 ? a.mesh : a.arm
@@ -534,8 +599,7 @@ export class View {
     s.f.forEach((f, i) => {
       const g = this.arrows[i]!
       g.visible = !f.falling && !f.stun && (i < players || !hidden(s.arena, f.x, f.z))
-      const dx = f.act?.dx ?? f.fx
-      const dz = f.act?.dz ?? f.fz
+      const [dx, dz] = aimOf(f)
       const far = Math.max(1, 0.8 / this.look.zoom) // nhìn xa thì phóng to để còn thấy
       const size = far * (f.act?.phase === 'windup' ? 1.45 : 1)
       const r = 0.88 + 0.25 * (size - 1) + (dz < 0 ? dz * dz : 0) // chỉ lên thì đẩy ra xa, kẻo khuất sau người
@@ -551,10 +615,12 @@ export class View {
     this.telegraphs(s, at, players)
     this.slams(s)
     this.darts(s, prev, alpha, players)
+    this.flags(s, at, players)
     this.wind(s.arena, dt)
     this.drawWalls(s.arena)
     this.drawCloud(s, players)
 
+    const doomed = doomedTiles(s)
     const spots: { x: number; z: number }[] = []
     this.feet.forEach(({ ring, beats, beat, cross, ink }, i) => {
       const me = s.f[i]!
@@ -571,10 +637,11 @@ export class View {
         const v = s.t > prev.t && s.t - prev.t < 0.05 ? (me[n] - prev.f[i]![n]) / (s.t - prev.t) - (me.rest > 0 ? 0 : k) : 0
         return v * left + k * air
       }
-      const perch = landingOf(me)
+      const hauled = hauledTo(s, i)
+      const perch = landingOf(me) ?? hauled
       const x = perch?.x ?? me.x + drift('x')
       const z = perch?.z ?? me.z + drift('z')
-      const danger = this.danger[i] = isTrap(s.arena, x, z, me.char)
+      const danger = this.danger[i] = !hauled && (isTrap(s.arena, x, z, me.char) || (tileAt(s.arena, x, z) !== undefined && doomed.has(indexOf(s.arena, x, z))))
       // Vòng chân sáng lên đúng lúc bấm nhún được, để quen nhịp; sắp đáp vào chỗ rơi thì đỏ
       beat.color.set(!me.stun && !perch && (left <= TIMED.window || me.since <= TIMED.window) ? '#f5b82e' : danger ? '#cf3527' : OWN[i]!)
       if (me.act?.phase === 'active' && !perch) return
@@ -586,7 +653,7 @@ export class View {
     })
     this.floor.setTargets(spots)
 
-    for (const tile of this.floor.sync(s.arena)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
+    for (const tile of this.floor.sync(s.arena, doomed)) this.crumble(tile % s.arena.cols + 0.5, Math.floor(tile / s.arena.cols) + 0.5)
     if (dt && s.arena.on.some(h => h.kind === 'quake' && h.warn <= 0)) this.shake = Math.max(this.shake, 0.6 + Math.random() * 0.7)
     this.floor.update(dt, this.reduced)
     for (let n = this.fx.length - 1; n >= 0; n--) {
@@ -610,7 +677,8 @@ export class View {
   /** Giảm chuyển động: ai cũng chỉ lõm nhẹ. */
   private depth(dent: number): number { return this.reduced ? 0.05 : dent }
 
-  private drawActor(f: Fighter, a: Actor, at: { x: number; y: number; z: number }, i: number, dt: number, slam: Slam | undefined): void {
+  private drawActor(s: State, f: Fighter, a: Actor, at: { x: number; y: number; z: number }, i: number, dt: number): void {
+    const slam = s.slams.find(w => w.owner === i)
     a.poseLeft = Math.max(0, a.poseLeft - dt)
     a.tossLeft = f.falling ? 0 : Math.max(0, a.tossLeft - dt)
     a.shock = Math.max(0, a.shock - dt)
@@ -636,15 +704,18 @@ export class View {
     const calling = !act && !f.stun && !f.falling && slam ? slam : null // vừa thả phím, búa khổng lồ đang đổ
     // Bông và Mực có hoạt cảnh riêng cho K, L, I, Tạ có cho L và I, Lò Xo có cho K; các chiêu khác dùng dáng chung
     const shown = windup ? act.slot : slot
-    const [dx, dz] = act ? [act.dx, act.dz] : calling ? [calling.dx, calling.dz] : slot !== null ? a.dir : [f.fx, f.fz]
+    const [dx, dz] = act ? aimOf(f) : calling ? [calling.dx, calling.dz] : slot !== null ? a.dir : [f.fx, f.fz]
     const phase = windup ? 'windup' : active ? 'active' : 'after'
     const t = active ? act!.t : 0
+    const pulling = act !== null && isDrag(f) && (windup || t < pullTime(f, act)) // giáo đang nối với cờ
     const show: Pose | null = f.char === 'bong' && shown ? bongPose(shown, phase, k, t)
       : f.char === 'muc' && shown ? mucPose(shown, phase, k, t, this.reduced)
+      : f.char === 'prince' && shown ? princePose(shown, phase, k, pulling)
       : f.char === 'loxo' && shown === 1 ? springPose(phase, k, t, act ? chargeOf(skillOf(f, 1), act) : 0, a.length)
       : f.char === 'ta' && shown === 2 ? sumoPose(phase, k, TOSS - a.poseLeft)
       : f.char === 'ta' && (shown === 3 || calling) ? taPose(phase, k, t, Math.atan2(dz, dx), calling && 1 - calling.left / skillOf(f, 3).drop!, this.reduced) : null
-    const [body, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.stun || f.falling ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
+    const [bare, arm] = show ? [show.body, show.arm ?? null] : slot === null ? [f.stun || f.falling || isDragged(s, i) ? 'hurt' : 'idle', null] : POSES[f.char].moves[slot]!
+    const body = f.guard > 0 && f.char === 'prince' ? ({ idle: 'armor', lunge: 'guard' }[bare] ?? bare) : bare
     const [lx, lz] = show?.look ?? [dx, dz]
     const view = viewOf(lx, lz)
     const flip = lx < 0 ? -1 : 1
@@ -660,7 +731,7 @@ export class View {
     if (show?.tilt) a.mesh.rotateZ(-show.tilt * (show.turn === undefined && !show.look ? dx : 1) * (this.reduced ? 0.4 : 1))
     if (f.launched && !this.reduced && f.falling) a.mesh.rotateZ(-p.y * 0.5 * flip)
     // Rơi phía sau hoặc hai bên thì bị sàn che
-    a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1 + (a.tossLeft ? 3 : 0)
+    a.mesh.renderOrder = f.falling && p.z < MODES[this.mode].rows ? 0.5 : 20 + p.z * 2 + i * 0.1 + (a.tossLeft ? 3 : isDrag(f) ? 1 : 0) // người kéo cờ nổi trên người bị kéo
     a.mesh.visible = p.y > -14
     if (a.pit) { // rơi qua hố: nhỏ dần giữa hố, không đè lên các ô phía trước
       const sunk = Math.min(1, Math.max(0, -p.y / 5))
@@ -694,6 +765,7 @@ export class View {
         if (t > DIZZY) this.stars(p, a.mesh.renderOrder)
       }
     }
+    if (pulling) this.hook(p, act, windup ? 1 - (1 - k) ** 2 : 1, a.mesh.renderOrder + (view > 2 ? -0.05 : 0.05))
     a.shadow.visible = !f.falling
     const r = 0.38 * (1 - 0.12 * Math.min(2, p.y))
     a.shadow.position.set(p.x, 0, p.z)
@@ -761,20 +833,21 @@ export class View {
       const waiting = skill.kind === 'leap' || perch // đã xong phần diễn nhưng chưa nện xuống
       if (act.phase === 'active' && !channel && !waiting) return
       const color = i < Math.max(1, players) ? OWN[i]! : '#cf3527'
-      if (skill.kind === 'haste' || skill.kind === 'empower' || (skill.kind === 'dance' && !perch)) return
+      if (['haste', 'empower', 'flag', 'guard'].includes(skill.kind) || (skill.kind === 'dance' && !perch)) return
       const k = perch ? act.t / skill.active : act.phase === 'windup' ? Math.min(1, act.t / skill.windup) : 1
       const p = perch ?? (skill.kind === 'leap' ? { x: act.tx, z: act.tz } : at[i]!)
       // Đấu nhiều người: chỉ vẽ vùng của người khác khi nó với tới gần bạn, cho đỡ rối
       if (this.mode === 'deathmatch' && players && i && Math.hypot(p.x - at[0]!.x, p.z - at[0]!.z) > skill.range + 3) return
+      const [dx, dz] = aimOf(f)
       const put = (g: THREE.BufferGeometry, tint: string, order: number, opacity: number, size: number) => {
         const m = this.flat(g, tint, order, opacity)
         m.position.set(p.x, 0, p.z)
-        m.rotation.y = Math.atan2(-act.dz, act.dx)
+        m.rotation.y = Math.atan2(-dz, dx)
         m.scale.set(size, 1, size)
         this.live.add(m)
       }
       if (skill.half !== undefined) {
-        const long = skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.kind === 'punch' ? laneOf(skill, act) : skill.kind === 'toss' ? this.onFloor(p.x, p.z, act.dx, act.dz, skill.range) : skill.range + (skill.kind === 'dash' ? skill.half : 0))
+        const long = skill.kind === 'drag' ? Math.hypot(act.tx - p.x, act.tz - p.z) + 0.5 : skill.kind === 'spin' ? this.onFloor(p.x, p.z, act.dx, act.dz, laneOf(skill, act)) : sight(s.arena, p.x, p.z, act.dx, act.dz, skill.kind === 'punch' ? laneOf(skill, act) : skill.kind === 'toss' ? this.onFloor(p.x, p.z, act.dx, act.dz, skill.range) : skill.range + (skill.kind === 'dash' ? skill.half : 0))
         const strip = (length: number, grow: number) => new THREE.PlaneGeometry(length + grow, skill.half! * 2 + grow).rotateX(-Math.PI / 2).translate(length / 2, 0, 0)
         put(strip(long, 0.14), '#ffffff', 4.8, 0.7, 1)
         put(strip(long, 0), color, 5, 0.3, 1)
@@ -814,14 +887,106 @@ export class View {
 
   /** Đinh ba chĩa theo hướng (sx, sy) trên màn hình; đặt vị trí sau. */
   private trident(sx: number, sy: number, order: number): Sprite {
-    this.tridentPaint ??= new THREE.MeshBasicMaterial({ map: this.textures.get('arm-dart')!, ...overlay, side: THREE.DoubleSide })
-    const m: Sprite = new THREE.Mesh(this.armPlane, this.tridentPaint)
-    m.userData.shared = true
-    m.quaternion.copy(this.camera.quaternion)
+    const m = this.piece(this.armPlane, 'arm-dart', order)
     m.rotateZ(Math.atan2(sy, sx))
     m.scale.set(Math.hypot(sx, sy), 1, 1)
+    return m
+  }
+
+  /** Một tấm hình quay mặt về máy quay, chất liệu dùng chung nên không phải dọn. */
+  private piece(geometry: THREE.BufferGeometry, name: string, order: number): Sprite {
+    if (!this.paints.has(name)) this.paints.set(name, new THREE.MeshBasicMaterial({ map: this.textures.get(name)!, ...overlay, side: THREE.DoubleSide }))
+    const m: Sprite = new THREE.Mesh(geometry, this.paints.get(name)!)
+    m.userData.shared = true
+    m.quaternion.copy(this.camera.quaternion)
     m.renderOrder = order
     return m
+  }
+
+  /** Giáo kéo dài từ tay Prince tới cờ. out: mũi giáo đã đi được mấy phần đường. */
+  private hook(p: { x: number; y: number; z: number }, to: { tx: number; tz: number }, out: number, order: number): void {
+    const up = new THREE.Vector3(0, Math.cos(PITCH), -Math.sin(PITCH))
+    const back = new THREE.Vector3(0, Math.sin(PITCH), Math.cos(PITCH))
+    const hand = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(up, POSES.prince.mid / ART.tile)
+    const way = new THREE.Vector3(to.tx, 0, to.tz).addScaledVector(up, HOOK).sub(hand)
+    const [sx, sy] = [way.x, way.dot(up)]
+    const long = Math.max(0.01, Math.hypot(sx, sy))
+    const tip = Math.max(SPEAR_HOOK / ARM_ART.tile, long * out)
+    way.divideScalar(long) // đi một ô trên màn hình
+    const bar = tip - 1 // cán nối giữa hai nửa giáo
+    if (bar > 0) for (const [w, tint, shift] of [[17, '#2b2a33', 0], [8, '#8a5a3b', 0.001]] as const) {
+      const m = this.flat(new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0), tint, order + shift, 1)
+      m.matrixAutoUpdate = false
+      m.matrix.makeBasis(way.clone().multiplyScalar(bar), back.clone().cross(way).setLength(w / ART.tile), back).setPosition(hand.clone().addScaledVector(way, 0.5))
+      this.live.add(m)
+    }
+    for (const [geometry, d] of [[this.spear.hand, 0], [this.spear.head, tip]] as const) {
+      const m = this.piece(geometry, 'arm-spear', order + 0.002)
+      m.position.copy(hand).addScaledVector(way, d)
+      m.rotateZ(Math.atan2(sy, sx))
+      if (sx < 0) m.scale.y = -1
+      this.live.add(m)
+    }
+  }
+
+  /** Hình tròn (from 0) hoặc vòng quanh một điểm trên sàn, cắt theo mép sàn. */
+  private around(p: { x: number; z: number }, from: number, to: number, dashed = false): THREE.BufferGeometry {
+    const { cols, rows } = MODES[this.mode]
+    const g = (from ? new THREE.RingGeometry(from, to, 96) : new THREE.CircleGeometry(to, 96)).rotateX(-Math.PI / 2)
+    const v = g.getAttribute('position') as THREE.BufferAttribute
+    const inside = (x: number, at: number, max: number) => Math.min(max, Math.max(0, at + x)) - at
+    for (let n = 0; n < v.count; n++) v.setXYZ(n, inside(v.getX(n), p.x, cols), 0, inside(v.getZ(n), p.z, rows))
+    if (dashed) g.setIndex([...g.getIndex()!.array].filter((_, n) => Math.floor(n / 6) % 4 < 2))
+    return g
+  }
+
+  /** Cờ của Prince và vòng được tăng sức quanh nó. Sắp hết giờ thì nhấp nháy. */
+  private flags(s: State, at: { x: number; y: number; z: number }[], players: number): void {
+    for (const g of s.flags) {
+      const own = g.owner < Math.max(1, players)
+      const color = own ? OWN[g.owner]! : COLORS[g.owner]!
+      const since = FLAG.time - g.left
+      const k = Math.min(1, since / THROW)
+      const t = Math.max(0, FADING - g.left)
+      const show = !t ? 1 : this.reduced ? 0.55 : 0.65 + 0.35 * Math.cos(2 * Math.PI * (1.2 * t + 0.3 * t * t))
+      const lay = (from: number, to: number, tint: string, order: number, opacity: number, dashed = false) => {
+        const id = `${g.owner} ${order} ${dashed}`
+        const spot = [this.mode, g.x, g.z, from, to].join()
+        let ring = this.zones.get(id)
+        if (ring?.at !== spot) {
+          ring?.geometry.dispose()
+          this.zones.set(id, ring = { at: spot, geometry: this.around(g, from, to, dashed) })
+          ring.geometry.userData.kept = true
+        }
+        const m = this.flat(ring.geometry, tint, order, opacity * show)
+        m.position.set(g.x, 0, g.z)
+        this.live.add(m)
+      }
+      if (k === 1) {
+        const r = FLAG.range * Math.min(1, 0.3 + (since - THROW) * 4) // vòng loang ra lúc cờ chạm sàn
+        lay(0, r, '#f5b82e', 4.3, isRallied(s, g.owner) ? 0.38 : own ? 0.2 : 0.12)
+        lay(r - 0.18, r, '#2b2a33', 4.31, 0.9)
+        lay(r - 0.14, r - 0.04, color, 4.32, 1)
+        // Ult đã hồi mà còn xa: chỉ ra phải lại gần tới đâu
+        const { range } = skillOf(s.f[g.owner]!, 3)
+        if (own && s.f[g.owner]!.cds[3] <= 0 && !inReach(s, g.owner, 3)) {
+          lay(range - 0.2, range, '#ffffff', 4.31, 0.9, true)
+          lay(range - 0.16, range - 0.04, color, 4.32, 1, true)
+        }
+      }
+      const m = this.flagArt[g.owner] ??= Object.assign(new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: this.textures.get('flag')!, ...overlay, side: THREE.DoubleSide })), { userData: { shared: true } }) as Sprite
+      const from = at[g.owner]!
+      m.quaternion.copy(this.camera.quaternion)
+      m.position.set(from.x + (g.x - from.x) * k, (from.y + 0.6) * (1 - k) + 5 * k * (1 - k), from.z + (g.z - from.z) * k)
+      if (!this.reduced) m.rotateZ(-0.6 * Math.sin(Math.PI * k) * Math.sign(g.x - from.x))
+      m.scale.setScalar(0.6 + 0.4 * k)
+      m.material.opacity = show
+      m.renderOrder = 19.8 + m.position.z * 2
+      const shadow = this.flat(this.disc, '#2b2a33', 8, 0.32 * show)
+      shadow.position.set(m.position.x, 0, m.position.z)
+      shadow.scale.set(0.2, 1, 0.2)
+      this.live.add(m, shadow)
+    }
   }
 
   /** Đinh ba đang bay, và phần đường nó còn bay tới. */
@@ -1155,7 +1320,7 @@ export class View {
 
   private free(m: THREE.Mesh): void {
     if (m.userData.shared) return
-    if (m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc && !this.gustParts.includes(m.geometry)) m.geometry.dispose()
+    if (!m.geometry.userData.kept && m.geometry !== this.dustPlane && m.geometry !== this.armPlane && m.geometry !== this.disc && !this.gustParts.includes(m.geometry)) m.geometry.dispose()
     const material = m.material as THREE.MeshBasicMaterial
     if (material.userData.flat) this.spare.push(material)
     else material.dispose()
