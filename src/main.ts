@@ -8,7 +8,7 @@ import { ICONS } from './icons.ts'
 import { createLobby } from './lobby.ts'
 import { NONE, pack, seenBy, type Keys, type Session } from './net.ts'
 import { View, ZOOM } from './render.ts'
-import { chargeOf, cooldownOf, createMatch, DT, IDLE, isChanneling, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
+import { chargeOf, cooldownOf, createMatch, DT, flagNear, IDLE, inReach, isChanneling, isRallied, skillOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const IDS = Object.keys(CHARACTERS) as CharId[]
@@ -174,7 +174,10 @@ function onEvent(e: SimEvent): void {
   else if (e.type === 'strike' && audible) {
     const { kind, recoil } = skillOf(f, e.slot)
     if (e.zap || kind === 'empower') sound.zap()
-    else if (e.slot === 0) sound.basic()
+    else if (e.slot === 0) (f.act?.rally ? sound.stab : sound.basic)()
+    else if (kind === 'flag') sound.flag()
+    else if (kind === 'guard') sound.armor()
+    else if (kind === 'drag') sound.stomp()
     else if (recoil) sound.cannon()
     else if (kind === 'dash') sound.dash()
     else if (kind === 'punch') sound.spring(e.length! / skillOf(f, e.slot).range)
@@ -189,9 +192,10 @@ function onEvent(e: SimEvent): void {
   } else if (e.type === 'hit') {
     if (audible) sound.hit(e.speed)
     if (e.combo > 1 && audible && mine) pop(`Combo x${e.combo}!`, f.x, 2.4, f.z)
-    if (e.slot !== 0) flightStart[e.who] ??= { x: f.x, z: f.z }
+    if (e.combo > 0) flightStart[e.who] ??= { x: f.x, z: f.z }
+    else if (e.slot === 3) flightStart[e.who] = null // bị kéo về cờ, không phải văng
   } else if (e.type === 'resist' && audible && mine) pop('Không đẩy được!', f.x, 2.4, f.z)
-  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!', muc: '' }[f.char], f.x, 2.4, f.z)
+  else if (e.type === 'forced' && audible && mine) pop({ ta: 'Bổ sớm!', bong: 'Bung sớm!', loxo: 'Đấm sớm!', muc: '', prince: '' }[f.char], f.x, 2.4, f.z)
   else if (e.type === 'break' && audible) {
     sound.shatter()
     if (mine) pop('Vỡ ô!', f.x, 2.4, f.z)
@@ -267,6 +271,7 @@ function tick(): void {
     const beat = (at: number) => Math.floor(skill.kind === 'spin' ? 1.6 * at + 0.7 * at * at : at * (skill.kind === 'punch' ? 9 : 5))
     if (beat(t) !== beat(t - DT)) (skill.kind === 'spin' ? sound.whoosh : skill.kind === 'punch' ? sound.coil : sound.suck)(full)
   }
+  for (const [i, f] of state.f.entries()) if (f.act?.phase === 'active' && f.act.t === 0 && skillOf(f, f.act.slot).kind === 'drag' && near(i)) sound.hook()
   for (const w of state.slams) if (w.left > skillOf(state.f[w.owner]!, 3).drop! - 1.5 * DT && near(w.owner)) sound.giant()
   for (const h of state.arena.on) {
     if (h.warn > WARN - 1.5 * DT) sound.alarm()
@@ -277,7 +282,7 @@ function tick(): void {
   }
   if (mode === 'play' && !match && !view.focusing) {
     // Xét lại mỗi lần chạm sàn: có khi lúc trúng đòn còn cứu được, lát sau thì không
-    for (const e of state.events) if ((e.type === 'hit' && e.slot !== 0) || (e.type === 'land' && state.f[e.who]!.launched)) {
+    for (const e of state.events) if ((e.type === 'hit' && e.combo > 0) || (e.type === 'land' && state.f[e.who]!.launched)) {
       // Nhiều người cùng sắp rơi thì ưu tiên người chơi, luôn đứng đầu danh sách
       const who = state.f.findIndex((_, i) => willFall(state, i))
       if (who < 0) continue
@@ -375,9 +380,19 @@ function updateTags(): void {
 }
 
 // ---------- giao diện trong trận
-type SkillView = { who: number; slot: Slot; button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string; /** Chấm đếm đòn cường hóa còn lại, và nhãn đổi theo. */ pips: HTMLElement | null; label: HTMLElement; blows: number }
+type SkillView = { who: number; slot: Slot; button: HTMLButtonElement; veil: HTMLElement; left: HTMLElement; shown: string; /** Chấm đếm đòn cường hóa còn lại, và nhãn đổi theo. */ pips: HTMLElement | null; label: HTMLElement; text: string }
 let skillViews: SkillView[] = []
 let effectViews: { el: HTMLElement; shown: string }[] = []
+
+/** Chiêu đang thiếu điều kiện gì; '' là dùng được. */
+const lacking = (who: number, slot: Slot): string => (inReach(state, who, slot) ? '' : flagNear(state, who, Infinity) ? 'Xa cờ quá' : 'Chưa có cờ')
+/** Người chơi bấm một chiêu. */
+function press(who: number, slot: Slot): void {
+  hands[who]!.queued = slot
+  const f = state.f[who]!
+  const why = lacking(who, slot)
+  if (why && !f.falling) pop(`${why}!`, f.x, 3.4, f.z)
+}
 
 function buildHud(): void {
   ;(['me', 'foe'] as const).forEach((id, i) => {
@@ -405,17 +420,17 @@ function buildHud(): void {
     const h = hands[who]!
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = slot === 3 ? 'skill ult' : 'skill'
+    button.className = `skill${slot === 3 ? ' ult' : ''}${skill.kind === 'drag' ? ' needs' : ''}`
     button.title = skill.desc
-    button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span>${skill.blows ? `<span class="pips" hidden>${'<i></i>'.repeat(skill.blows.count)}</span>` : ''}<span class="label">${skill.name}</span>`
+    button.innerHTML = `<kbd aria-hidden="true">${letters[slot]}</kbd><span class="disc">${icon(skill.id, slot === 3 ? 52 : 42)}<span class="veil"></span><span class="left"></span></span>${skill.blows ? `<span class="pips" hidden>${'<i></i>'.repeat(skill.blows.count)}</span>` : ''}<span class="label">${skill.label ?? skill.name}</span>`
     button.setAttribute('aria-keyshortcuts', letters[slot]!)
     // Bấm chuột không giữ tiêu điểm, để phím cách và Enter không vô tình ra chiêu
-    button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); h.queued = slot; h.hold.add(slot) })
+    button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); press(who, slot); h.hold.add(slot) })
     // Chỉ ngón đang giữ chính nút này nhấc lên mới tính là thả; ngón lái nhấc lên thì không
     button.addEventListener('lostpointercapture', () => h.hold.delete(slot))
-    button.addEventListener('click', e => { if (e.detail === 0) h.queued = slot })
+    button.addEventListener('click', e => { if (e.detail === 0) press(who, slot) })
     rows[who]!.append(button)
-    return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '', pips: button.querySelector<HTMLElement>('.pips'), label: button.querySelector<HTMLElement>('.label')!, blows: 0 }
+    return { who, slot, button, veil: button.querySelector<HTMLElement>('.veil')!, left: button.querySelector<HTMLElement>('.left')!, shown: '', pips: button.querySelector<HTMLElement>('.pips'), label: button.querySelector<HTMLElement>('.label')!, text: skill.label ?? skill.name }
   }))
   $('skills').append(...extra)
 }
@@ -442,17 +457,23 @@ function updateHud(): void {
     v.veil.style.transform = `scaleY(${cd / cooldownOf(state, f, v.slot)})`
     const shown = cd > 0 ? String(Math.ceil(cd)) : ''
     if (shown !== v.shown) v.left.textContent = v.shown = shown
-    if (v.pips && f.zaps !== v.blows) {
-      v.blows = f.zaps
-      v.pips.hidden = !f.zaps
-      ;[...v.pips.children].forEach((el, n) => el.classList.toggle('on', n < f.zaps))
-      v.label.style.minWidth = `${v.label.offsetWidth}px` // đổi chữ mà các nút không xê dịch
-      v.label.textContent = f.zaps ? `Còn ${f.zaps} đòn` : skillOf(f, v.slot).name
-    }
+    const skill = skillOf(f, v.slot)
+    const why = lacking(v.who, v.slot)
+    v.button.classList.toggle('lit', skill.kind === 'drag' && !why && cd <= 0)
+    const text = v.pips && f.zaps ? `Còn ${f.zaps} đòn` : why || (skill.label ?? skill.name)
+    if (text === v.text) return
+    v.text = text
+    v.label.style.minWidth = `${v.label.offsetWidth}px` // đổi chữ mà các nút không xê dịch
+    v.label.textContent = text
+    v.button.classList.toggle('dim', !!why)
+    v.button.setAttribute('aria-disabled', String(!!why))
+    if (!v.pips) return
+    v.pips.hidden = !f.zaps
+    ;[...v.pips.children].forEach((el, n) => el.classList.toggle('on', n < f.zaps))
   })
   effectViews.forEach((v, i) => {
     const f = state.f[i]!
-    const on = [f.zaps > 0 && 'giatdien', f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.haste > 0 && 'nhanh', f.slow > 0 && 'cham'].filter(Boolean) as string[]
+    const on = [isRallied(state, i) && 'danhnhanh', f.guard > 0 && 'giap', f.zaps > 0 && 'giatdien', f.unstoppable > 0 && 'khongthengan', f.heavy > 0 && 'nang', f.haste > 0 && 'nhanh', f.slow > 0 && 'cham'].filter(Boolean) as string[]
     const shown = on.join()
     if (shown !== v.shown) { v.shown = shown; v.el.innerHTML = on.map(n => `<span class="${n}">${icon(n, 22)}</span>`).join('') }
   })
@@ -496,7 +517,7 @@ function skillsHtml(id: CharId, letters: string[], who: string): string {
 
 function showHow(): void {
   $('how-skills').innerHTML = pads().map(({ letters }, i) => skillsHtml(i ? settings.char2 : settings.char, letters, isDuo() ? `P${i + 1}: ` : '')).join('')
-  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo hai lần, Bông và Mực ba lần.' }
+  const crack = { name: 'Ô nứt', icon: 'nut', desc: 'Có sẵn từ đầu ván. Tạ đáp một lần là vỡ, Lò Xo và Prince hai lần, Bông và Mực ba lần.' }
   $('how-events').innerHTML = '<h3>Sàn biến động</h3><p>Mỗi ván một mặt sàn khác. Biến cố nào cũng báo trước 2 giây. Tắt được trong Cài đặt.</p><div>' + [...Object.values(EVENTS), crack].map(e =>
     `<div class="how-skill"><span class="dot basic">${icon(e.icon, 26)}</span><div><b>${e.name}</b><small>${e.desc}</small></div></div>`).join('') + '</div>'
   $('how-points').innerHTML = pointsHtml()
@@ -608,7 +629,7 @@ function wire(): void {
       if (e.code in p.moves) h.held.add(e.code)
       else if (e.code === p.jump) { if (!e.repeat) h.jump = true }
       else if (slot !== undefined) {
-        if (!e.repeat) h.queued = slot
+        if (!e.repeat) press(i, slot)
         h.hold.add(slot)
       }
       else return

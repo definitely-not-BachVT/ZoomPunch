@@ -130,6 +130,29 @@ export function tread(a: Arena, x: number, z: number, char: CharId): boolean {
   return true
 }
 
+/** Vòng ô vuông quanh ô chứa điểm này, cách nó r ô; bỏ phần nằm ngoài sàn. */
+export function ringAt(a: Arena, x: number, z: number, r: number): number[] {
+  const tiles: number[] = []
+  for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++)
+    if (Math.max(Math.abs(dx), Math.abs(dz)) === r && onGrid(a, x + dx, z + dz)) tiles.push(indexOf(a, x + dx, z + dz))
+  return tiles
+}
+
+/** Làm sập các ô này trong time giây; ô vốn đang mất thì giữ thời gian dài hơn. */
+export function collapse(a: Arena, tiles: readonly number[], time: number): void {
+  for (const tile of tiles) {
+    const hole = a.holes.find(h => h.tile === tile)
+    if (hole) hole.left = Math.max(hole.left, time)
+    else a.holes.push({ tile, left: time })
+  }
+}
+
+/** Ô này lành lại ngay, hết cả vết nứt. */
+export function mend(a: Arena, tile: number): void {
+  a.holes = a.holes.filter(h => h.tile !== tile)
+  delete a.wear[tile]
+}
+
 /** Các ô còn lại có liền một mảnh không. */
 function joined(a: Arena, gone: ReadonlySet<number>): boolean {
   const all = a.cols * a.rows - gone.size
@@ -199,7 +222,7 @@ export function runArena(a: Arena, mode: Mode, now: number, dt: number): void {
     if (h.warn <= 0) { h.left -= dt; continue }
     h.warn = h.warn - dt < 1e-9 ? 0 : h.warn - dt
     // Hết báo trước: các ô đã đánh dấu rơi xuống
-    if (h.warn === 0 && h.kind === 'quake') for (const tile of h.tiles) if (!a.holes.some(o => o.tile === tile)) a.holes.push({ tile, left: REGROW })
+    if (h.warn === 0 && h.kind === 'quake') collapse(a, h.tiles, REGROW)
   }
   a.on = a.on.filter(h => h.left > 1e-9)
   a.next -= dt
@@ -210,8 +233,10 @@ export function runArena(a: Arena, mode: Mode, now: number, dt: number): void {
   a.next = low + (high - low) * random()
   const kinds = (Object.keys(EVENTS) as EventKind[]).filter(k =>
     k !== a.last && !a.on.some(h => h.kind === k) // không lặp lại biến cố vừa rồi hay đang có
+    && !((k === 'quake' || k === 'wall') && !joined(a, new Set(a.holes.map(h => h.tile)))) // sàn đang bị cắt rời thì không chọn được ô nào
     && !(k === 'storm' && (a.holes.length || a.on.some(h => h.kind === 'quake'))) && !(k === 'quake' && a.on.some(h => h.kind === 'storm'))) // mây không che hố
-  const kind = kinds[Math.floor(random() * kinds.length)]!
+  const kind = kinds[Math.floor(random() * kinds.length)]
+  if (!kind) { a.next = 1; return } // chưa có loại nào hợp thì lát nữa thử lại
   // Cơn gió sau lệch cơn trước ít nhất một góc vuông
   const eighth = kind === 'wind' && a.blew !== null ? (a.blew + 2 + Math.floor(random() * 5)) % 8 : Math.floor(random() * 8)
   if (kind === 'wind') a.blew = eighth

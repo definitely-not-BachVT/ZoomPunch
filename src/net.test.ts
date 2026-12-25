@@ -3,9 +3,9 @@ import { test } from 'node:test'
 import { rng } from './arena.ts'
 import type { CharId, Slot } from './data.ts'
 import { hashOf, isPacket, MAX_GUESS, NONE, pack, seenBy, Session, unpack, type Bits, type Packet } from './net.ts'
-import { createMatch, step, type SimEvent, type State } from './sim.ts'
+import { createMatch, isDragged, step, type SimEvent, type State } from './sim.ts'
 
-const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc']
+const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc', 'prince']
 /** Người bấm lung tung: giữ một hướng và một chiêu một lúc rồi đổi. */
 function masher(seed: number): () => Bits {
   const random = rng(seed)
@@ -19,7 +19,7 @@ function masher(seed: number): () => Bits {
   }
 }
 const match = (seed: number): State => {
-  const s = createMatch('duel', [IDS[seed % 4]!, IDS[Math.floor(seed / 4) % 4]!], seed)
+  const s = createMatch('duel', [IDS[seed % 5]!, IDS[Math.floor(seed / 5) % 5]!], seed)
   for (const f of s.f) f.cds[3] = 0
   return s
 }
@@ -164,7 +164,8 @@ test('khách nhìn trận: mình là số 0, đổi hai lần thì về như cũ
     for (let n = 0; n < 900 && s.winner === null; n++) {
       step(s, hands.map((hand, i) => unpack(hand(), s, i)))
       const seen = seenBy(s, 1)
-      assert.equal(seen.f[0], s.f[1])
+      assert.deepEqual({ ...seen.f[0], act: null }, { ...s.f[1], act: null })
+      for (const i of [0, 1]) assert.equal(isDragged(seen, i), isDragged(s, 1 - i))
       assert.deepEqual(seen.events.map(e => 1 - e.who), s.events.map(e => e.who))
       assert.deepEqual(seenBy(seen, 1), s)
       assert.equal(seenBy(s, 0), s)

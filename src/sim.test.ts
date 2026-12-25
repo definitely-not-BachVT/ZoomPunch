@@ -5,7 +5,7 @@ import { rng } from './arena.ts'
 import { createBot } from './bot.ts'
 import { bounceTime, createState, DT, falls, IDLE, isChanneling, landIn, paceOf, step, willFall, type Input, type SimEvent, type State } from './sim.ts'
 
-const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc']
+const IDS: CharId[] = ['bong', 'loxo', 'ta', 'muc', 'prince']
 /** Các chiêu tự đánh người: bỏ chiêu tự tăng tốc và chiêu cường hóa đánh thường. */
 const attacks = (id: CharId): Slot[] => ([0, 1, 2, 3] as const).filter(slot => CHARACTERS[id].skills[slot].power > 0 && CHARACTERS[id].skills[slot].kind !== 'empower')
 const press = (slot: Slot, mx = 0, mz = 0): Input => ({ mx, mz, press: slot })
@@ -34,7 +34,7 @@ test('nảy mãi đúng nhịp T = √(8h/g) + thời gian lún, và đúng đ�
 })
 
 test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
-  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00], ['muc', 5.14]] as const) {
+  for (const [id, expected] of [['bong', 7.07], ['loxo', 6.4], ['ta', 3.00], ['muc', 5.14], ['prince', 4.0]] as const) {
     const s = createState(id, id), f = s.f[0], c = CHARACTERS[id]
     f.x = 1.5; f.z = 0.5; f.y = c.h; f.vy = 0 // trúng ở đỉnh cú nảy, hàng 0 toàn ô thường
     f.kx = 7 / c.m; f.launched = true
@@ -46,8 +46,8 @@ test('quãng văng khớp công thức D ≈ v [t + T(1 − μ)/μ]', () => {
 test('đang lún: quãng văng tạm dừng, vẫn tự đi được, trúng kỹ năng thì bật lên ngay', () => {
   const s = createState('ta', 'loxo')
   s.f[0].rest = 0.1; s.f[0].kx = 1
-  run(s, 3 * DT); assert.equal(s.f[0].x, 5.5); assert.equal(s.f[0].y, 0)
-  run(s, 1 * DT, { mx: 0, mz: 1, press: null }); assert.ok(s.f[0].z > 4.5); assert.equal(s.f[0].x, 5.5)
+  run(s, 3 * DT); assert.equal(s.f[0].x, 6.5); assert.equal(s.f[0].y, 0)
+  run(s, 1 * DT, { mx: 0, mz: 1, press: null }); assert.ok(s.f[0].z > 5.5); assert.equal(s.f[0].x, 6.5)
   const d = duel('ta', 'loxo')
   d.f[1].fx = -1
   step(d, [IDLE, press(1)])
@@ -110,7 +110,7 @@ test('nhún lệch nhịp thì mất lượt, bấm lại ngay cũng không đư
 test('di chuyển theo tốc độ riêng, dừng ngay khi nhả phím', () => {
   for (const id of IDS) {
     const s = createState(id, id)
-    run(s, 1, { mx: 1, mz: 0, press: null }); near(s.f[0].x - 5.5, CHARACTERS[id].speed, 0.01, id)
+    run(s, 1, { mx: 1, mz: 0, press: null }); near(s.f[0].x - 6.5, CHARACTERS[id].speed, 0.01, id)
     const { x } = s.f[0]; run(s, 1); assert.equal(s.f[0].x, x)
   }
 })
@@ -302,11 +302,11 @@ test('đang choáng thì không bắt đầu chiêu mới, hết choáng thì đ
 test('hai người cùng tung chiêu trong một bước: kết quả đối xứng', () => {
   for (const slot of [0, 1, 2, 3] as const) for (const id of IDS) {
     const s = duel(id, id)
-    s.f[0].x = 8; s.f[1].x = 9; s.f[1].fx = -1
-    s.f[0].z = 4; s.f[1].z = 5 // lệch hàng, vừa đi vừa ra chiêu
+    s.f[0].x = 9; s.f[1].x = 10; s.f[1].fx = -1
+    s.f[0].z = 5; s.f[1].z = 6 // lệch hàng, vừa đi vừa ra chiêu
     step(s, [press(slot, 1, 1), press(slot, -1, -1)])
     for (let n = 0; n < 240; n++) step(s, [IDLE, IDLE])
-    near(s.f[0].x - 8.5, 8.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(s.f[0].z - 4.5, 4.5 - s.f[1].z, 1e-6)
+    near(s.f[0].x - 9.5, 9.5 - s.f[1].x, 1e-6, `${id} ${slot}`); near(s.f[0].z - 5.5, 5.5 - s.f[1].z, 1e-6)
     assert.ok(s.winner === null || s.winner === 'draw')
   }
 })
@@ -476,7 +476,7 @@ test('chiêu cơ bản vẫn đẩy được người lái ngược', () => {
     const s = struck(by, slot, to, COLS - 4)
     let far = 4
     for (let n = 0; n < 400 && s.f[1].launched; n++) { step(s, [IDLE, { mx: -1, mz: 0, press: null }]); far = Math.max(far, s.f[1].x) }
-    assert.ok(far - 4 > (to === 'ta' ? 0.4 : 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
+    assert.ok(far - 4 > ({ ta: 0.4, prince: 0.5 }[to as string] ?? 0.6), `${by} ${slot} → ${to}: ${(far - 4).toFixed(2)} ô`)
   }
 })
 
@@ -520,7 +520,7 @@ test('nhiều người: chỉ còn một người trên sàn mới thắng, rơi
 test('nhiều người: bốn máy đấu với nhau tới khi còn một, chạy lại ra đúng kết quả cũ', () => {
   const play = (seed: number) => {
     const s = createState('bong', 'loxo', 'ta', 'bong'), random = rng(seed), bots = s.f.map((_, i) => createBot(i, random))
-    while (s.winner === null && s.t < 120) step(s, bots.map(b => b(s)))
+    while (s.winner === null && s.t < 300) step(s, bots.map(b => b(s)))
     return `${s.winner} ${s.t.toFixed(3)}`
   }
   for (const seed of [1, 2, 3]) { assert.equal(play(seed), play(seed)); assert.ok(!play(seed).startsWith('null')) }

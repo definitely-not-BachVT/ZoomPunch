@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { blocked, cloudOf, createArena, hidden, isSafe, isTrap, rng, runArena, tileAt, wallsOf, windOf } from './arena.ts'
 import { createBot } from './bot.ts'
-import { CHARACTERS, CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type Mode } from './data.ts'
+import { CHARACTERS, COLS, CRACK, EVENTS, LAYOUT, MODES, REGROW, WARN, type CharId, type Mode } from './data.ts'
 import { createMatch, DT, IDLE, step, type Input, type State } from './sim.ts'
 
 const IDS = Object.keys(CHARACTERS) as CharId[]
@@ -101,7 +101,7 @@ test('ô nứt: Tạ đáp 1 lần là vỡ, Lò Xo 2, Bông 3; vỡ thì rơi, 
 
 test('động đất: báo trước thì ô còn đỡ được, hết 2 giây thì rơi, 8 giây sau mọc lại', () => {
   const s = createMatch('duel', ['bong', 'bong']); stand(s, 3, 3)
-  s.arena.on = [quake([3 * 17 + 3])]
+  s.arena.on = [quake([3 * COLS + 3])]
   assert.equal(isSafe(s.arena, 3.5, 3.5, 'bong'), false)
   run(s, WARN - 0.05); assert.equal(s.f[0].falling, false)
   run(s, 2); assert.equal(s.f[0].falling, true); assert.equal(s.winner, 1)
@@ -124,7 +124,7 @@ test('động đất chọn ô: không quá số cho phép, không cắt rời s
         if (!h) continue
         quakes++
         assert.ok(h.tiles.length > 0 && h.tiles.length <= MODES[mode].events.holes && new Set(h.tiles).size === h.tiles.length)
-        if (mode === 'duel') for (const t of h.tiles) assert.ok(Math.abs((t % cols) - 8) > 2 || Math.abs(Math.floor(t / cols) - 4) > 1)
+        if (mode === 'duel') for (const t of h.tiles) assert.ok(Math.abs((t % cols) - (cols - 1) / 2) > 2 || Math.abs(Math.floor(t / cols) - (rows - 1) / 2) > 1)
         const gone = new Set([...h.tiles, ...s.arena.holes.map(o => o.tile)])
         const seen = new Set([[...Array(cols * rows).keys()].find(t => !gone.has(t))!])
         for (const t of seen) for (const [x, z] of [[t % cols + 1, Math.floor(t / cols)], [t % cols - 1, Math.floor(t / cols)], [t % cols, Math.floor(t / cols) + 1], [t % cols, Math.floor(t / cols) - 1]] as const)
@@ -151,7 +151,7 @@ const wall = (...tiles: number[]) => ({ kind: 'wall' as const, warn: 0, left: 99
 /** Người 0 ở (5, 4.5), người 1 ở (x, 4.5), một khối tường ở ô (6, 4). */
 function walled(a: CharId, b: CharId, x = 7.5): State {
   const s = createMatch('duel', [a, b])
-  s.arena.on = [wall(4 * 17 + 6)]
+  s.arena.on = [wall(4 * COLS + 6)]
   Object.assign(s.f[0], { x: 5.3, z: 4.5, fx: 1, fz: 0, cds: [0, 0, 0, 0] }); Object.assign(s.f[1], { x, z: 4.5, cds: [0, 0, 0, 0] })
   return s
 }
@@ -179,7 +179,7 @@ test('tường chặn kỹ năng cơ bản, không chặn Ult; Ult phá tường
     return { hit, smashed, left: wallsOf(s.arena).length }
   }
   assert.equal(hits('bong', 1, false).hit, true); assert.equal(hits('bong', 1, true).hit, false)
-  for (const id of IDS) if (CHARACTERS[id].skills[3].kind !== 'empower') assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
+  for (const id of IDS) if (!['empower', 'drag'].includes(CHARACTERS[id].skills[3].kind)) assert.deepEqual(hits(id, 3, true), { hit: true, smashed: true, left: 0 }, id)
 })
 
 test('tường mọc: 2 đến 4 khối, tránh hai hàng ngoài cùng; ai đứng đúng chỗ thì bị đẩy ra ngoài', () => {
@@ -222,8 +222,8 @@ test('phút cuối Deathmatch: có lúc hai biến cố chồng nhau, không bao
 
 test('báo nguy khi sắp đáp vào hố, ô sắp rơi và ô nứt sẽ vỡ; không báo với tường hay ngoài mép', () => {
   const a = createArena('duel'); a.tiles = a.tiles.map((row, z) => (z === 1 ? '.n' + row.slice(2) : row))
-  a.holes = [{ tile: 2 * 17 + 3, left: 5 }]
-  a.on = [{ kind: 'quake', warn: 1, left: 2, dx: 1, dz: 0, tiles: [4 * 17 + 4] }, { kind: 'wall', warn: 1, left: 9, dx: 1, dz: 0, tiles: [5 * 17 + 5] }]
+  a.holes = [{ tile: 2 * COLS + 3, left: 5 }]
+  a.on = [{ kind: 'quake', warn: 1, left: 2, dx: 1, dz: 0, tiles: [4 * COLS + 4] }, { kind: 'wall', warn: 1, left: 9, dx: 1, dz: 0, tiles: [5 * COLS + 5] }]
   assert.ok(isTrap(a, 3.5, 2.5, 'bong')); assert.ok(isTrap(a, 4.5, 4.5, 'bong'))
   assert.ok(isTrap(a, 1.5, 1.5, 'ta')); assert.ok(!isTrap(a, 1.5, 1.5, 'bong'))
   assert.ok(!isTrap(a, 5.5, 5.5, 'ta')); assert.ok(!isTrap(a, -1, 3, 'ta')); assert.ok(!isTrap(a, 8.5, 4.5, 'ta'))
