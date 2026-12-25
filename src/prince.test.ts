@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHARACTERS, FLAG, GRIP, GUARD, QUAKE, type CharId, type Slot } from './data.ts'
+import { CHARACTERS, FLAG, GRIP, GUARD, MODES, QUAKE, STUN, type CharId, type Slot } from './data.ts'
 import { indexOf, ringAt, rng, runArena, tileAt, wallsOf } from './arena.ts'
 import { createBot } from './bot.ts'
 import { advance, createDeathmatch } from './deathmatch.ts'
@@ -58,6 +58,26 @@ test('Đứng cách cờ của mình không quá 4,5 ô thì đánh thường nh
   near(blows(undefined), 16, 1); near(blows(FLAG.range), 27, 1); near(blows(FLAG.range + 0.1), 16, 1); near(blows(0, 1), 16, 1)
   const windup = (flag?: number) => { const s = duel(8, flag); step(s, [press(0), IDLE]); let t = 0; while (!s.events.some(e => e.type === 'strike')) { step(s, [IDLE, IDLE]); t += DT } return t }
   near(windup() / windup(1), FLAG.rate, 0.25)
+})
+
+test('Đâm gần cờ: hất văng và choáng như một chiêu, ép người đang vận chiêu; xa cờ thì vẫn là đánh thường', () => {
+  const stab = (flag?: number, foe: CharId = 'loxo') => { const s = duel(1.5, flag, foe); step(s, [press(0), IDLE]); while (!s.events.some(e => e.type === 'hit')) { assert.ok(s.t < 1); step(s, [IDLE, IDLE]) } return s }
+  const near1 = stab(-3), far = stab(-5), v = FLAG.power / CHARACTERS.loxo.m
+  assert.ok(near1.f[1].launched); near(near1.f[1].stun, STUN.skill, 1e-9); near(near1.f[1].kx, v * Math.cos(Math.PI / 9), 1e-3)
+  assert.ok(!far.f[1].launched); assert.equal(far.f[1].stun, 0); assert.ok(far.f[1].kx < 1)
+  const busy = duel(1.5, -3, 'ta'); step(busy, [IDLE, press(3)]); run(busy, 0.6, IDLE, { ...IDLE, hold: true })
+  Object.assign(busy.f[1], { x: 8 }); step(busy, [press(0), { ...IDLE, hold: true }]); assert.ok(run(busy, 0.3, IDLE, { ...IDLE, hold: true }).some(e => e.type === 'forced'))
+  const wide = createMatch('deathmatch', ['prince', 'loxo']); Object.assign(wide.f[0], { x: 9.5, z: 6.5, fx: 1, fz: 0 }); Object.assign(wide.f[1], { x: 11, z: 6.5 }); wide.flags = [{ owner: 0, x: 8.5, z: 6.5, left: 9 }]
+  step(wide, [press(0), IDLE]); let speed = 0; while (!speed) { assert.ok(wide.t < 1); step(wide, [IDLE, IDLE]); for (const e of wide.events) if (e.type === 'hit') speed = e.speed }
+  near(speed, v * MODES.deathmatch.power.prince, 1e-9) // Deathmatch cũng nhân lực như mọi chiêu
+})
+
+test('Đâm gần cờ: một đòn ở giữa sàn thì đối thủ còn cứu được, sát mép thì chắc chắn rơi', () => {
+  for (const foe of ['bong', 'loxo', 'muc', 'prince'] as const) for (const [x, doomed] of [[9.5, false], [18, true]] as const) {
+    const s = duel(1, 0, foe); s.f[0].x = x - 1; s.f[1].x = x; s.flags[0]!.x = x - 2
+    step(s, [press(0), IDLE]); while (!s.f[1].launched) { assert.ok(s.t < 1); step(s, [IDLE, IDLE]) }
+    s.f[1].cds = [9, 9, 9, 9]; assert.equal(willFall(s, 1), doomed, `${foe} ${x}`)
+  }
 })
 
 test('Giáp bảo vệ: 3 giây nặng hơn 1,6 lần và bám hơn 1,5 lần, nên bay gần hơn hẳn; không đẩy ai', () => {

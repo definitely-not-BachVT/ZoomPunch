@@ -164,8 +164,8 @@ export const COMBO = { step: 0.2, max: 2 }
 export const SLOW = { time: 0.5, speed: 0.7 }
 /** Lên dây cót: đi nhanh hơn chừng này lần. */
 export const HASTE = { time: 3, speed: 1.6 }
-/** Cờ của Prince: đứng bao lâu, và đứng trong range ô thì đánh thường nhanh hơn chừng này lần. */
-export const FLAG = { time: 10, range: 4.5, rate: 1.7 }
+/** Cờ của Prince: đứng bao lâu, và đứng trong range ô thì đánh thường nhanh hơn rate lần, đẩy văng như một chiêu với lực và góc này. */
+export const FLAG = { time: 10, range: 4.5, rate: 1.7, power: 4.5, angle: 20 }
 /** Giáp của Prince: nhân cân nặng và độ bám trong time giây. */
 export const GUARD = { time: 3, m: 1.6, mu: 1.5 }
 /** Cú dậm ở cờ: nhảy cao h ô trong jump giây, rồi vòng ô cách ô cờ ring ô sập time giây. */

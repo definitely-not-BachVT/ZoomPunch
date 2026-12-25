@@ -26,6 +26,8 @@ export type Act = {
   timed: number
   /** Đánh thường này được Ult cường hóa. */
   zap: boolean
+  /** Đòn đâm ra lúc đứng gần cờ: đẩy văng như một chiêu. */
+  rally: boolean
 }
 
 export type Fighter = {
@@ -133,9 +135,10 @@ export const inReach = (s: State, i: number, slot: Slot): boolean => {
   const skill = skillOf(s.f[i]!, slot)
   return skill.kind !== 'drag' || flagNear(s, i, skill.range) !== undefined
 }
-/** Đòn đang đánh: đánh thường được cường hóa thì lấy lực, tầm và cách ngắt của Ult. */
+/** Đòn đang đánh: đánh thường được cường hóa thì lấy lực, tầm và cách ngắt của Ult; đâm gần cờ thì lấy lực của cờ. */
 export const moveOf = (f: Fighter, act: Act): Skill => {
   const skill = skillOf(f, act.slot)
+  if (act.rally) return { ...skill, interrupt: 'force', power: FLAG.power, angle: FLAG.angle }
   if (!act.zap) return skill
   const { interrupt, power, angle, range } = skillOf(f, 3)
   return { ...skill, interrupt, power, angle, range }
@@ -236,11 +239,12 @@ function control(s: State, i: number, input: Input): void {
   const { slot } = f.buf
   const skill = skillOf(f, slot)
   f.buf = null
-  const rate = slot === 0 && isRallied(s, i) ? FLAG.rate : 1
+  const rally = slot === 0 && isRallied(s, i)
+  const rate = rally ? FLAG.rate : 1
   f.cds[slot] = cooldownOf(s, f, slot) / rate
   f.shield = 0
   const o = nearestFoe(s, i) ?? f
-  f.act = { slot, phase: 'windup', t: skill.windup * (1 - 1 / rate), dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost ? f.streak : 0, zap: slot === 0 && f.zaps > 0 }
+  f.act = { slot, phase: 'windup', t: skill.windup * (1 - 1 / rate), dx: f.fx, dz: f.fz, x0: 0, y0: 0, z0: 0, ...leapTarget(s, f, o), hits: [], timed: f.boost ? f.streak : 0, zap: slot === 0 && f.zaps > 0, rally }
   if (f.act.zap) f.zaps--
   if (skill.kind === 'drag') { // khóa vào cờ từ lúc bấm
     const { x, z } = flagNear(s, i, skill.range)!
@@ -851,7 +855,7 @@ function resolve(s: State, hits: Hit[]): void {
     if (basic && wasLaunched[h.to]) continue // đánh thường không cộng lực vào người đang văng
     if (!basic) f.combo = f.launched ? f.combo + 1 : 1
     const chain = basic ? 1 : 1 + COMBO.step * Math.min(COMBO.max, f.combo - 1)
-    const v = (h.skill.power * (h.slot === 0 ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * TIMED.power[h.timed]!) / massOf(f)
+    const v = (h.skill.power * (basic ? 1 : MODES[s.mode].power[s.f[h.by]!.char]) * h.scale * chain * TIMED.power[h.timed]!) / massOf(f)
     const a = (h.skill.angle * Math.PI) / 180
     const flat = clean(Math.cos(a))
     f.kx += h.dx * v * flat
