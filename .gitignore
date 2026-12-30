@@ -3,4 +3,6 @@ CLAUDE.md
 design/
 node_modules/
 dist/
+.wrangler/
+server/worker-configuration.d.ts
 .env*

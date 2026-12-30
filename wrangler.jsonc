@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "propunch",
+  "main": "server/room.ts",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  // Cùng một máy chủ vừa phát trang game, vừa chuyển tin cho phòng đấu
+  "assets": { "directory": "./dist", "run_worker_first": ["/room/*"] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}
